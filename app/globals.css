@@ -1,4 +1,4 @@
-/* Tokens do design system RepoVille (Concreto) */
+/* RepoVille design system tokens (Concreto) */
 :root { --surface:#f1efea; --raised:#fff; --sunken:#e7e4de; --line:#cfcbc3; --line-strong:#858076; --ink:#151719; --muted:#5a5d61; --action:#e2531f; --on-action:#1a0700; --danger:#b43a10; --segura:#2f6f5e; }
 .noite { --surface:#151719; --raised:#1e2124; --sunken:#0f1113; --line:#2e3236; --line-strong:#6b6e72; --ink:#ecebe6; --muted:#a7a9ad; --action:#f0642f; --danger:#ff8a5c; --segura:#4fb394; }
 * { box-sizing:border-box; min-width:0 }
@@ -34,3 +34,10 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 @media (max-width:720px) { .brand, .keys { display:none } .search { top:70px } .panel { width:auto; left:16px } }
 .nogl { left:16px; top:96px; width:420px; max-width:calc(100% - 32px); max-height:calc(100% - 180px); overflow:auto; padding:16px; display:flex; flex-direction:column; gap:8px }
 .nogl ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px }
+.search { flex-wrap:wrap }
+.results { position:absolute; left:-1px; right:-1px; top:calc(100% + 4px); margin:0; padding:4px; list-style:none; background:var(--raised); border:1px solid var(--line); border-radius:4px; max-height:60vh; overflow:auto; box-shadow:0 8px 24px rgba(0,0,0,.12) }
+.results li { display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:2px; cursor:pointer }
+.results li b { font-weight:600; font-size:14px; overflow-wrap:anywhere }
+.results li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.results li.on { background:var(--sunken) }
+.results li.none { cursor:default }

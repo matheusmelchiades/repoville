@@ -3,8 +3,8 @@ import path from 'path';
 import type { RepoInfo } from './github';
 
 // Where the city lives. With FIREBASE_SERVICE_ACCOUNT set, buildings go to Firestore
-// (collection "repos") and every visitor sees the same city. Without it, they go to
-// data/repos.json, which is enough to run the MVP on one machine.
+// (collection "repos") and every visitor sees the same city. Without it they go to
+// data/repos.json, which is enough to run on one machine.
 
 export type Building = RepoInfo & { lot: number };
 

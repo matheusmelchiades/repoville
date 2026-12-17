@@ -1,36 +1,41 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCity } from '@/components/cityEngine';
-import { TYPES } from '@/lib/classify.mjs';
+import { TYPES, KIND_TEXT, parseRepo } from '@/lib/classify.mjs';
+import { searchRepos } from '@/lib/search.mjs';
+import { watchRepos } from '@/lib/live';
 import type { Building } from '@/lib/store';
 
 type City = ReturnType<typeof createCity>;
-const KIND_TEXT: Record<string, string> = {
-  casa: 'Projeto solo',
-  sobrado: 'App com banco, login ou pagamento',
-  predio: 'Time e vários módulos',
-  condominio: 'Monorepo ou microserviços',
-  arranha: 'Projeto de que muitos dependem',
-};
+type Option = { type: 'repo'; repo: Building } | { type: 'build'; name: string };
 
 export default function Home() {
   const stage = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const city = useRef<City | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const known = useRef<Set<string> | null>(null);
   const [repos, setRepos] = useState<Building[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [night, setNight] = useState(false);
   const [noGl, setNoGl] = useState(false);
+  const toastTimer = useRef(0);
 
   const say = useCallback((text: string, err = false) => {
     setToast({ text, err });
-    window.clearTimeout((say as unknown as { t?: number }).t);
-    (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 4200);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  const go = useCallback((name: string) => {
+    city.current?.select(name, true);
+    setSel(name);
   }, []);
 
   useEffect(() => {
@@ -47,21 +52,21 @@ export default function Home() {
       setNoGl(true);
     }
     city.current = c;
-    let alive = true;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/repos', { cache: 'no-store' });
-        const { repos } = await res.json();
-        if (!alive) return;
-        c?.setRepos(repos);
-        setRepos(repos);
-      } finally {
-        if (alive) setLoaded(true);
-      }
-    };
-    load();
-    // Other people keep adding repos: pick them up every 20 s.
-    const poll = window.setInterval(load, 20000);
+
+    const stop = watchRepos((list) => {
+      const prev = known.current;
+      const fresh = prev ? list.filter((r) => !prev.has(r.name)) : [];
+      known.current = new Set(list.map((r) => r.name));
+      // Existing buildings appear at once; ones added while you watch rise from the ground.
+      const old = list.filter((r) => !fresh.includes(r));
+      c?.setRepos(old);
+      fresh.forEach((r) => c?.add(r));
+      setRepos(list);
+      setLoaded(true);
+      if (fresh.length === 1) say(`${fresh[0].displayName} just joined the city.`);
+      else if (fresh.length > 1) say(`${fresh.length} new repos just joined the city.`);
+    }, () => setLoaded(true));
+
     const keys = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (e.key === '/') { e.preventDefault(); input.current?.focus(); }
@@ -69,104 +74,141 @@ export default function Home() {
       if (e.key === 'Escape') { c?.select(null, false); setSel(null); }
     };
     window.addEventListener('keydown', keys);
-    return () => { alive = false; window.clearInterval(poll); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
-  }, []);
+    return () => { stop(); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
+  }, [say]);
 
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
 
-  const looksLikeUrl = q.includes('/');
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const v = q.trim();
-    if (!v || busy) return;
-    if (!looksLikeUrl) {
-      const hit = repos.find((r) => r.name.includes(v.toLowerCase()));
-      if (hit) { city.current?.select(hit.name, true); setSel(hit.name); }
-      else say(`Nada com “${v}” na cidade. Cole a URL de um repo público para construir.`, true);
-      return;
-    }
+  const parsed = parseRepo(q);
+  const options: Option[] = useMemo(() => {
+    const hits = searchRepos(q, repos, 7).map((repo) => ({ type: 'repo' as const, repo }));
+    if (parsed && !repos.some((r) => r.name === parsed)) return [{ type: 'build' as const, name: parsed }, ...hits];
+    return hits;
+  }, [q, repos, parsed]);
+  useEffect(() => setActive(0), [q]);
+
+  async function build(name: string) {
+    if (busy) return;
     setBusy(true);
-    say('Lendo o repositório no GitHub…');
+    setOpen(false);
+    say(`Reading ${name} on GitHub…`);
     try {
-      const res = await fetch('/api/repos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: v }) });
+      const res = await fetch('/api/repos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: name }) });
       const data = await res.json();
-      if (!res.ok) { say(data.error || 'Não deu para construir esse repo.', true); return; }
+      if (!res.ok) { say(data.error || "Couldn't build that repo.", true); return; }
       const b: Building = data.repo;
-      if (!data.existed) {
+      if (!known.current?.has(b.name)) {
+        known.current?.add(b.name);
         city.current?.add(b);
         setRepos((rs) => (rs.some((r) => r.name === b.name) ? rs : [...rs, b]));
-        say(`${b.displayName} virou ${TYPES[b.kind].toLowerCase()} no lote ${b.lot + 1}.`);
-      } else {
-        city.current?.setRepos([b]);
-        say(`${b.displayName} já está na cidade. Indo até lá.`);
       }
-      city.current?.select(b.name, true);
-      setSel(b.name);
+      say(data.existed ? `${b.displayName} is already in the city. Taking you there.` : `${b.displayName} became a ${TYPES[b.kind].toLowerCase()} on lot ${b.lot + 1}.`);
+      go(b.name);
       setQ('');
     } catch {
-      say('Sem conexão com o servidor. Tente de novo.', true);
+      say("Can't reach the server. Try again.", true);
     } finally {
       setBusy(false);
     }
   }
 
+  function choose(o: Option | undefined) {
+    if (!o) {
+      if (q.trim()) say(`Nothing matches “${q.trim()}”. Paste a public repo URL to build it.`, true);
+      return;
+    }
+    if (o.type === 'build') { build(o.name); return; }
+    go(o.repo.name);
+    setOpen(false);
+    setQ('');
+    input.current?.blur();
+  }
+
+  function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(options.length - 1, a + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
+    else if (e.key === 'Escape') { setOpen(false); }
+  }
+
   const s = repos.find((r) => r.name === sel) || null;
+  const showList = open && q.trim().length > 0;
+  const cta = busy ? 'Building…' : options[active]?.type === 'build' || (parsed && !options.length) ? 'Build' : 'Go';
 
   return (
     <>
       <div className="stage" ref={stage} />
-      <div className="labels" ref={labels} aria-hidden="false" />
+      <div className="labels" ref={labels} />
 
       <div className="hud brand">
         <b>
           <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
           RepoVille
         </b>
-        <span className="mono small muted">{repos.length} {repos.length === 1 ? 'repo' : 'repos'} na cidade</span>
+        <span className="mono small muted">{repos.length} {repos.length === 1 ? 'repo' : 'repos'} in the city</span>
       </div>
 
-      <form className="hud search" onSubmit={submit} autoComplete="off">
-        <label htmlFor="q" className="sr">Buscar ou adicionar repositório público</label>
-        <input id="q" ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="cole github.com/dono/repo" />
-        <button className="btn pri" disabled={busy}>{busy ? 'Construindo…' : looksLikeUrl ? 'Construir' : 'Buscar'}</button>
+      <form className="hud search" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
+        <label htmlFor="q" className="sr">Search the city or paste a public repo URL</label>
+        <input
+          id="q" ref={input} value={q} role="combobox" aria-expanded={showList} aria-controls="results" aria-autocomplete="list"
+          aria-activedescendant={showList && options[active] ? `opt-${active}` : undefined}
+          onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 120)} onKeyDown={onKey}
+          placeholder="search, or paste github.com/owner/repo"
+        />
+        <button className="btn pri" disabled={busy}>{cta}</button>
+        {showList && (
+          <ul id="results" role="listbox" className="results">
+            {options.map((o, i) => (
+              <li key={o.type === 'build' ? 'build' : o.repo.name} id={`opt-${i}`} role="option" aria-selected={i === active}
+                className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(o); }} onMouseEnter={() => setActive(i)}>
+                {o.type === 'build' ? (
+                  <><b className="mono">Build {o.name}</b><span className="small muted">New building from GitHub</span></>
+                ) : (
+                  <><b className="mono">{o.repo.displayName}</b><span className="small muted">{[TYPES[o.repo.kind], o.repo.language, o.repo.description].filter(Boolean).join(' · ')}</span></>
+                )}
+              </li>
+            ))}
+            {!options.length && <li className="none small muted">No repo in the city matches. Paste a GitHub URL to build one.</li>}
+          </ul>
+        )}
       </form>
 
       <div className="hud right">
-        <button className="btn" aria-pressed={night} onClick={() => setNight(!night)}>{night ? 'Dia' : 'Noite'}</button>
+        <button className="btn" aria-pressed={night} onClick={() => setNight(!night)}>{night ? 'Day' : 'Night'}</button>
       </div>
 
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
       {noGl && (
         <div className="hud nogl">
-          <p className="ov">Sem 3D neste navegador</p>
-          <p className="small" style={{ margin: 0 }}>Seu navegador não liberou WebGL, então a cidade aparece como lista. Ative a aceleração de hardware para ver em 3D.</p>
+          <p className="ov">No 3D in this browser</p>
+          <p className="small" style={{ margin: 0 }}>Your browser didn't allow WebGL, so the city is shown as a list. Turn on hardware acceleration to see it in 3D.</p>
           <ul>{repos.map((r) => <li key={r.name}><button className="lb" style={{ position: 'static' }} onClick={() => setSel(r.name)}>{r.displayName}</button> <span className="small muted">{TYPES[r.kind]}</span></li>)}</ul>
         </div>
       )}
 
       {loaded && repos.length === 0 && (
         <div className="hud empty">
-          <p className="ov">Cidade vazia</p>
-          <p style={{ margin: 0, fontWeight: 700, fontSize: 18 }}>Cole a URL de um repositório público para erguer o primeiro prédio.</p>
-          <p className="small muted" style={{ margin: 0 }}>Ele fica na cidade e todo mundo que entrar vai ver.</p>
+          <p className="ov">Empty city</p>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 18 }}>Paste a public repository URL to raise the first building.</p>
+          <p className="small muted" style={{ margin: 0 }}>It stays in the city, and everyone who comes by will see it.</p>
         </div>
       )}
 
       {s && (
         <aside className="hud panel" aria-live="polite">
-          <p className="ov">{TYPES[s.kind]} · lote {s.lot + 1}</p>
+          <p className="ov">{TYPES[s.kind]} · lot {s.lot + 1}</p>
           <h2>{s.displayName}</h2>
           {s.description && <p className="small">{s.description}</p>}
-          <p className="mono small muted">{[s.language, `${s.stars.toLocaleString('pt-BR')} ★`, `${s.forks.toLocaleString('pt-BR')} forks`].filter(Boolean).join(' · ')}</p>
-          <p className="small"><b>Por que {TYPES[s.kind].toLowerCase()}:</b> {KIND_TEXT[s.kind].toLowerCase()}.</p>
+          <p className="mono small muted">{[s.language, `${s.stars.toLocaleString('en-US')} ★`, `${s.forks.toLocaleString('en-US')} forks`].filter(Boolean).join(' · ')}</p>
+          <p className="small"><b>Why a {TYPES[s.kind].toLowerCase()}:</b> {KIND_TEXT[s.kind].toLowerCase()}.</p>
           <div className="tags">{s.reasons.map((r) => <span key={r}>{r}</span>)}</div>
-          <a className="btn" href={s.url} target="_blank" rel="noopener noreferrer">Ver no GitHub</a>
-          <p className="note">Segurança vem depois: o estado real do prédio só o dono vai ver.</p>
+          <a className="btn" href={s.url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
+          <p className="note">Security comes later: only the owner will see the building&apos;s real state.</p>
         </aside>
       )}
 
-      <div className="hud keys"><span className="kbd">WASD</span> andar · arraste girar · roda zoom · <span className="kbd">/</span> buscar · <span className="kbd">N</span> noite</div>
+      <div className="hud keys"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
     </>
   );
 }
