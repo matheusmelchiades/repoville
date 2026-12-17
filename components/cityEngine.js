@@ -1,7 +1,8 @@
 // Three.js city. Each repo is a Concreto building on a lot of a growing grid.
 import * as THREE from 'three';
+import { spiral, ringOf } from '../lib/layout.mjs';
 
-const PITCH = 24, LOT = 16, GX = 6, FREE_LOTS = 3;
+const PITCH = 24, LOT = 16, FREE_LOTS = 3;
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
 
@@ -50,21 +51,20 @@ export function createCity(container, labelsEl, { onSelect }) {
   const world = new THREE.Group(); sc.add(world);
   const streets = new THREE.Group(); world.add(streets);
   const gr = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), mat.ground); gr.rotation.x = -Math.PI / 2; gr.receiveShadow = true; world.add(gr);
-  const ox = -(GX - 1) * PITCH / 2;
-  const lotPos = (i) => new THREE.Vector3(ox + (i % GX) * PITCH, 0, Math.floor(i / GX) * PITCH);
-  let rows = 0;
-  function layout(n) {
-    const want = Math.max(2, Math.ceil(n / GX));
-    if (want === rows) return; rows = want;
-    streets.clear();
-    const W = GX * PITCH, H = rows * PITCH, z0 = -PITCH / 2, zc = z0 + H / 2;
-    const plane = (w, h, x, z, y) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat.street); s.rotation.x = -Math.PI / 2; s.position.set(x, y, z); s.receiveShadow = true; streets.add(s); };
-    for (let i = 0; i <= GX; i++) plane(PITCH - LOT, H + 40, ox - PITCH / 2 + i * PITCH, zc, 0.02);
-    for (let j = 0; j <= rows; j++) plane(W + 40, PITCH - LOT, 0, z0 + j * PITCH, 0.025);
-    for (let k = 0; k < rows * 8; k++) { const rr = RAND('t' + k); tree(streets, ox - PITCH / 2 + Math.floor(rr() * (GX + 1)) * PITCH + (rr() > 0.5 ? 2.2 : -2.2), z0 + rr() * H, 0.8); }
-    bounds.set(W / 2 + 20, H + 20);
-  }
+  // Lots fill a square spiral from the centre; streets run between every lot.
+  const lotPos = (i) => { const [x, z] = spiral(i); return new THREE.Vector3(x * PITCH, 0, z * PITCH); };
+  let ring = -1;
   const bounds = new THREE.Vector2(100, 100);
+  function layout(n) {
+    const want = Math.max(1, ringOf(Math.max(0, n - 1)));
+    if (want === ring) return; ring = want;
+    streets.clear();
+    const half = (ring + 0.5) * PITCH, len = 2 * half + 40;
+    const plane = (w, h, x, z, y) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat.street); s.rotation.x = -Math.PI / 2; s.position.set(x, y, z); s.receiveShadow = true; streets.add(s); };
+    for (let i = -ring; i <= ring + 1; i++) { const c = (i - 0.5) * PITCH; plane(PITCH - LOT, len, c, 0, 0.02); plane(len, PITCH - LOT, 0, c, 0.025); }
+    for (let k = 0; k < (2 * ring + 1) * 10; k++) { const rr = RAND('t' + k), along = (rr() * 2 - 1) * half, line = (Math.floor(rr() * (2 * ring + 2)) - ring - 0.5) * PITCH + (rr() > 0.5 ? 2.2 : -2.2); if (rr() > 0.5) tree(streets, line, along, 0.8); else tree(streets, along, line, 0.8); }
+    bounds.set(half + 20, half + 20);
+  }
 
   // ---------- labels ----------
   const mkLabel = (text, cls) => { const d = document.createElement('button'); d.type = 'button'; d.className = 'lb ' + (cls || ''); d.textContent = text; labelsEl.appendChild(d); return d; };
@@ -96,13 +96,13 @@ export function createCity(container, labelsEl, { onSelect }) {
   }
   let framed = false;
   function setRepos(list) { list.forEach((b) => add(b, false)); refreshFree();
-    if (!framed && lots.size) { framed = true; const n = Math.max(...[...lots.values()].map((l) => l.lot)) + 1 + FREE_LOTS, r = Math.ceil(n / GX); target.set(0, 0, (r - 1) * PITCH / 2); dist = distGoal = Math.min(260, 90 + r * 20); } }
+    if (!framed && lots.size) { framed = true; const n = Math.max(...[...lots.values()].map((l) => l.lot)) + 1 + FREE_LOTS, r = ringOf(n - 1); target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + r * 45); } }
 
   // ---------- camera ----------
-  const target = new THREE.Vector3(0, 0, PITCH); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
+  const target = new THREE.Vector3(0, 0, 0); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
   const MIN_D = 14, MAX_D = 320;
   const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
-  const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-40, Math.min(bounds.y, target.z)); };
+  const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
   let drag = null;
   cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, b: e.button, moved: 0, shift: e.shiftKey }; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener('pointermove', (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; fly = null; if (drag.b === 2 || drag.shift) pan(-dx * dist / 700, -dy * dist / 700); else { yaw -= dx * 0.005; pitch = Math.min(1.35, Math.max(0.18, pitch + dy * 0.004)); } });
