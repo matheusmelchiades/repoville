@@ -25,6 +25,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [night, setNight] = useState(false);
+  const [noGl, setNoGl] = useState(false);
 
   const say = useCallback((text: string, err = false) => {
     setToast({ text, err });
@@ -33,12 +34,18 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const c = createCity(stage.current!, labels.current!, {
-      onSelect: (name: string | null, what?: string) => {
-        if (what === 'free') { input.current?.focus(); return; }
-        setSel(name);
-      },
-    });
+    let c: City | null = null;
+    try {
+      c = createCity(stage.current!, labels.current!, {
+        onSelect: (name: string | null, what?: string) => {
+          if (what === 'free') { input.current?.focus(); return; }
+          setSel(name);
+        },
+      });
+    } catch {
+      // No WebGL (old GPU, blocked by policy, headless): keep the page usable as a list.
+      setNoGl(true);
+    }
     city.current = c;
     let alive = true;
     const load = async () => {
@@ -46,7 +53,7 @@ export default function Home() {
         const res = await fetch('/api/repos', { cache: 'no-store' });
         const { repos } = await res.json();
         if (!alive) return;
-        c.setRepos(repos);
+        c?.setRepos(repos);
         setRepos(repos);
       } finally {
         if (alive) setLoaded(true);
@@ -59,10 +66,10 @@ export default function Home() {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (e.key === '/') { e.preventDefault(); input.current?.focus(); }
       if (e.key === 'n' || e.key === 'N') setNight((n) => !n);
-      if (e.key === 'Escape') c.select(null, false);
+      if (e.key === 'Escape') { c?.select(null, false); setSel(null); }
     };
     window.addEventListener('keydown', keys);
-    return () => { alive = false; window.clearInterval(poll); window.removeEventListener('keydown', keys); c.dispose(); city.current = null; };
+    return () => { alive = false; window.clearInterval(poll); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
   }, []);
 
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
@@ -74,7 +81,7 @@ export default function Home() {
     if (!v || busy) return;
     if (!looksLikeUrl) {
       const hit = repos.find((r) => r.name.includes(v.toLowerCase()));
-      if (hit) city.current?.select(hit.name, true);
+      if (hit) { city.current?.select(hit.name, true); setSel(hit.name); }
       else say(`Nada com “${v}” na cidade. Cole a URL de um repo público para construir.`, true);
       return;
     }
@@ -94,6 +101,7 @@ export default function Home() {
         say(`${b.displayName} já está na cidade. Indo até lá.`);
       }
       city.current?.select(b.name, true);
+      setSel(b.name);
       setQ('');
     } catch {
       say('Sem conexão com o servidor. Tente de novo.', true);
@@ -128,6 +136,14 @@ export default function Home() {
       </div>
 
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
+
+      {noGl && (
+        <div className="hud nogl">
+          <p className="ov">Sem 3D neste navegador</p>
+          <p className="small" style={{ margin: 0 }}>Seu navegador não liberou WebGL, então a cidade aparece como lista. Ative a aceleração de hardware para ver em 3D.</p>
+          <ul>{repos.map((r) => <li key={r.name}><button className="lb" style={{ position: 'static' }} onClick={() => setSel(r.name)}>{r.displayName}</button> <span className="small muted">{TYPES[r.kind]}</span></li>)}</ul>
+        </div>
+      )}
 
       {loaded && repos.length === 0 && (
         <div className="hud empty">

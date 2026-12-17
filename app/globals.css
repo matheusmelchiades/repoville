@@ -32,3 +32,5 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .empty { left:50%; top:50%; transform:translate(-50%,-50%); padding:24px; width:420px; max-width:calc(100% - 32px); text-align:center; display:flex; flex-direction:column; gap:8px }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0) }
 @media (max-width:720px) { .brand, .keys { display:none } .search { top:70px } .panel { width:auto; left:16px } }
+.nogl { left:16px; top:96px; width:420px; max-width:calc(100% - 32px); max-height:calc(100% - 180px); overflow:auto; padding:16px; display:flex; flex-direction:column; gap:8px }
+.nogl ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px }
