@@ -11,7 +11,7 @@ export function createCity(container, labelsEl, { onSelect }) {
   r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
   const cv = r.domElement; cv.tabIndex = 0;
-  cv.setAttribute('aria-label', 'Cidade do RepoVille em 3D. WASD para andar, Q e E para girar.');
+  cv.setAttribute('aria-label', 'RepoVille city in 3D. WASD to move, Q and E to turn.');
   container.appendChild(cv);
 
   const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(42, 1, 0.5, 1200);
@@ -79,7 +79,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     for (let k = 0; k < FREE_LOTS; k++, next++) {
       const p = lotPos(next), m = new THREE.Mesh(new THREE.PlaneGeometry(LOT, LOT), mat.free);
       m.rotation.x = -Math.PI / 2; m.position.set(p.x, 0.05, p.z); world.add(m);
-      const lab = mkLabel('+ lote livre', 'free'); lab.tabIndex = -1; lab.onclick = () => onSelect(null, 'free');
+      const lab = mkLabel('+ free lot', 'free'); lab.tabIndex = -1; lab.onclick = () => onSelect(null, 'free');
       freeLots.push({ mesh: m, lab, p, top: 0.5 });
     }
     layout(next);
@@ -96,10 +96,11 @@ export function createCity(container, labelsEl, { onSelect }) {
   }
   let framed = false;
   function setRepos(list) { list.forEach((b) => add(b, false)); refreshFree();
-    if (!framed && lots.size) { framed = true; const n = Math.max(...[...lots.values()].map((l) => l.lot)) + 1 + FREE_LOTS, r = Math.ceil(n / GX); target.set(0, 0, (r - 1) * PITCH / 2); dist = Math.min(260, 90 + r * 20); } }
+    if (!framed && lots.size) { framed = true; const n = Math.max(...[...lots.values()].map((l) => l.lot)) + 1 + FREE_LOTS, r = Math.ceil(n / GX); target.set(0, 0, (r - 1) * PITCH / 2); dist = distGoal = Math.min(260, 90 + r * 20); } }
 
   // ---------- camera ----------
-  const target = new THREE.Vector3(0, 0, PITCH); let yaw = -0.75, pitch = 0.72, dist = 130, fly = null;
+  const target = new THREE.Vector3(0, 0, PITCH); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
+  const MIN_D = 14, MAX_D = 320;
   const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-40, Math.min(bounds.y, target.z)); };
   let drag = null;
@@ -107,14 +108,22 @@ export function createCity(container, labelsEl, { onSelect }) {
   cv.addEventListener('pointermove', (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; fly = null; if (drag.b === 2 || drag.shift) pan(-dx * dist / 700, -dy * dist / 700); else { yaw -= dx * 0.005; pitch = Math.min(1.35, Math.max(0.18, pitch + dy * 0.004)); } });
   cv.addEventListener('pointerup', (e) => { if (drag && drag.moved < 6) pick(e); drag = null; });
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
-  cv.addEventListener('wheel', (e) => { e.preventDefault(); fly = null; dist = Math.min(320, Math.max(14, dist * (1 + Math.sign(e.deltaY) * 0.1))); }, { passive: false });
+  // Smooth zoom: the wheel (or trackpad pinch, which arrives as ctrl+wheel) moves a goal and
+  // the camera eases toward it every frame. Delta is scaled, not just its sign, so trackpads glide.
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (fly) { distGoal = dist; fly = null; }
+    const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    const k = Math.max(-0.5, Math.min(0.5, px * (e.ctrlKey ? 0.01 : 0.0015)));
+    distGoal = Math.min(MAX_D, Math.max(MIN_D, distGoal * Math.exp(k)));
+  }, { passive: false });
   const keys = {};
   const kd = (e) => { if (/INPUT|TEXTAREA/.test(e.target.tagName)) return; keys[e.key.toLowerCase()] = 1; };
   const ku = (e) => { keys[e.key.toLowerCase()] = 0; };
   addEventListener('keydown', kd); addEventListener('keyup', ku);
   const ray = new THREE.Raycaster(), mv = new THREE.Vector2();
   function pick(e) { const rc = cv.getBoundingClientRect(); mv.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(mv, cam); const h = ray.intersectObjects(clickables, true)[0]; select(h ? h.object.userData.name : null, true); }
-  function flyTo(L) { const d = Math.max(52, L.top * 2.6), to = new THREE.Vector3(L.p.x, Math.min(L.top * 0.45, 14), L.p.z); if (innerWidth > 720) to.addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), d * 0.22); if (still) { target.copy(to); dist = d; return; } fly = { from: target.clone(), to, d0: dist, d1: d, t: 0 }; }
+  function flyTo(L) { const d = Math.max(52, L.top * 2.6), to = new THREE.Vector3(L.p.x, Math.min(L.top * 0.45, 14), L.p.z); if (innerWidth > 720) to.addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), d * 0.22); if (still) { target.copy(to); dist = distGoal = d; return; } fly = { from: target.clone(), to, d0: dist, d1: d, t: 0 }; }
   let sel = null;
   function select(name, doFly) { lots.forEach((l) => l.lab.classList.remove('sel')); sel = name && lots.get(name) || null; if (sel) { sel.lab.classList.add('sel'); if (doFly) flyTo(sel); } onSelect(sel ? sel.name : null); }
 
@@ -135,9 +144,11 @@ export function createCity(container, labelsEl, { onSelect }) {
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const sp = dist * 0.9 * dt;
+    if (keys['+'] || keys['=']) distGoal = Math.max(MIN_D, distGoal * Math.exp(-dt * 1.5)); if (keys['-']) distGoal = Math.min(MAX_D, distGoal * Math.exp(dt * 1.5));
     if (keys.w || keys.arrowup) pan(0, -sp); if (keys.s || keys.arrowdown) pan(0, sp); if (keys.a) pan(-sp, 0); if (keys.d) pan(sp, 0);
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
-    if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; if (fly.t >= 1) fly = null; }
+    if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
+    else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
     camUpdate(); sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
     lots.forEach((l) => { if (l.grow != null) { l.grow = Math.min(1, l.grow + dt * 0.45); l.g.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); if (l.grow >= 1) l.grow = null; } place(l.lab, l.p, l.top, l.g.scale.y); });
     freeLots.forEach((f) => place(f.lab, f.p, f.top, 1));

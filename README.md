@@ -1,45 +1,48 @@
 # RepoVille
 
-Uma cidade 3D aberta onde cada repositório público do GitHub vira uma construção. Cole a URL de um repo, o servidor lê o GitHub, escolhe o tipo de construção e o prédio sobe no próximo lote livre. Quem entrar depois vê o mesmo prédio.
+An open 3D city where every public GitHub repository becomes a building. Paste a repo URL: the server reads GitHub, picks a building type and raises it on the next free lot. Everyone in the city sees it appear in real time.
 
-## Rodar
+## Run it
 
 ```bash
 npm install
-cp .env.example .env.local   # opcional, veja abaixo
+cp .env.example .env.local   # optional, see below
 npm run dev                  # http://localhost:3000
-npm test                     # regras de classificação e leitura da URL
+npm test                     # building rules, URL parsing and search
 ```
 
-## Variáveis
+## Environment
 
-| Variável | Para quê |
+| Variable | What for |
 |---|---|
-| `GITHUB_TOKEN` | Opcional. Sem token o GitHub dá 60 consultas por hora por IP; cada repo novo gasta 3. Um token sem nenhum escopo já sobe para 5000. |
-| `FIREBASE_SERVICE_ACCOUNT` | JSON da conta de serviço em uma linha. Com ele a cidade fica no Firestore (coleções `repos` e `meta`). Sem ele, fica em `data/repos.json`. |
+| `GITHUB_TOKEN` | Optional. Without it GitHub allows 60 calls an hour per IP, and each new repo uses 3. A fine-grained token with read-only access to public repositories raises that to 5,000. |
+| `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (collections `repos` and `meta`). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
+| `NEXT_PUBLIC_FIREBASE_CONFIG` | The web app config JSON from Firebase (Project settings › Your apps › Web), on one line. With it browsers listen to Firestore and new buildings show up within a second. Without it they poll the API every 4 seconds. |
 
-Na Vercel o disco é só leitura, então lá o `FIREBASE_SERVICE_ACCOUNT` é obrigatório.
+For real-time updates, publish `firestore.rules`: anyone may read `repos`, nobody may write from the browser.
 
-## Como o tipo é escolhido
+## How the building type is chosen
 
-Primeira regra que bater vence (`lib/classify.mjs`). Tamanho não é nota de segurança.
+First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 
-| Construção | Quando |
+| Building | When |
 |---|---|
-| Arranha-céu | 5000+ estrelas ou 1000+ forks: projeto de que muitos dependem |
-| Condomínio | monorepo: `workspaces`, `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, `go.work`, `packages/` |
-| Sobrado | banco, login ou pagamento nas dependências (npm, requirements.txt, pyproject, go.mod) |
-| Prédio | 5+ contribuidores |
-| Casa | o resto: projeto solo |
+| Skyscraper | 5,000+ stars or 1,000+ forks: a project many people depend on |
+| Condo | a monorepo: `workspaces`, `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, `go.work`, `packages/` |
+| Townhouse | a database, login or payments in its dependencies (npm, requirements.txt, pyproject, go.mod) |
+| Apartment block | 5+ contributors |
+| House | everything else: a solo project |
 
-## Estrutura
+## Layout
 
-- `app/page.tsx`: a página única, com busca, painel do prédio e dia/noite.
-- `components/cityEngine.js`: a cidade em Three.js, câmera livre e as 5 construções Concreto.
-- `app/api/repos/route.ts`: `GET` lista a cidade, `POST { url }` adiciona um repo.
-- `lib/github.ts`: lê o repo, os contribuidores, os arquivos da raiz e as dependências.
-- `lib/store.ts`: Firestore ou arquivo local, com lote atribuído sem corrida.
+- `app/page.tsx`: the single page, with search, the building panel and day/night.
+- `components/cityEngine.js`: the Three.js city, free camera with eased zoom, and the five Concreto buildings.
+- `app/api/repos/route.ts`: `GET` lists the city, `POST { url }` adds a repo.
+- `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
+- `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
+- `lib/live.ts`: real-time city through Firestore, or polling as a fallback.
+- `lib/search.mjs`: ranked search over owner, name, description, language and building type, tolerant of typos.
 
-## Ainda não tem
+## Not there yet
 
-Login do dono, camada de segurança e checagem de falhas (OSV). A segurança está em aberto de propósito.
+Owner login, the security layer and vulnerability checks (OSV). The security game is still open on purpose.

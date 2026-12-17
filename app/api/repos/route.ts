@@ -15,10 +15,10 @@ export async function POST(req: Request) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: 'Corpo inválido.' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   const name = parseRepo(body.url);
-  if (!name) return NextResponse.json({ error: 'Cole uma URL do GitHub, como github.com/dono/repo.', code: 'invalid' }, { status: 400 });
+  if (!name) return NextResponse.json({ error: 'Paste a GitHub URL, like github.com/owner/repo.', code: 'invalid' }, { status: 400 });
   const store = getStore();
   const existing = await store.get(name);
   if (existing) return NextResponse.json({ repo: existing, existed: true });
@@ -29,6 +29,6 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof RepoError) return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
     console.error(e);
-    return NextResponse.json({ error: 'Algo deu errado ao ler o repositório.' }, { status: 500 });
+    return NextResponse.json({ error: 'Something went wrong while reading the repository.' }, { status: 500 });
   }
 }

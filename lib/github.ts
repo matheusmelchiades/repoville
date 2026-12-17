@@ -35,9 +35,9 @@ async function gh(path: string) {
   if (res.status === 404) return null;
   if (res.status === 403 || res.status === 429) {
     const left = res.headers.get('x-ratelimit-remaining');
-    if (left === '0' || res.status === 429) throw new RepoError('rate_limit', 'O GitHub limitou as consultas por agora. Tente de novo em alguns minutos.', 429);
+    if (left === '0' || res.status === 429) throw new RepoError('rate_limit', 'GitHub is rate limiting us right now. Try again in a few minutes.', 429);
   }
-  if (!res.ok) throw new RepoError('upstream', `O GitHub respondeu ${res.status}.`, 502);
+  if (!res.ok) throw new RepoError('upstream', `GitHub answered ${res.status}.`, 502);
   return res;
 }
 
@@ -48,9 +48,9 @@ async function raw(full: string, branch: string, file: string): Promise<string |
 
 export async function fetchRepo(name: string): Promise<RepoInfo> {
   const res = await gh(`/repos/${name}`);
-  if (!res) throw new RepoError('not_found', 'Não achamos esse repositório. Ele existe e é público?', 404);
+  if (!res) throw new RepoError('not_found', "We couldn't find that repository. Does it exist, and is it public?", 404);
   const r = await res.json();
-  if (r.private) throw new RepoError('private', 'Esse repositório é privado. O RepoVille só mostra repos públicos.', 403);
+  if (r.private) throw new RepoError('private', 'That repository is private. RepoVille only shows public repos.', 403);
   const full: string = r.full_name;
   const branch: string = r.default_branch || 'main';
 
