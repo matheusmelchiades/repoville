@@ -1,6 +1,8 @@
 // Three.js city. Each repo is a Concreto building on a lot of a growing grid.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { spiral, ringOf } from '../lib/layout.mjs';
+import { form } from '../lib/form.mjs';
 
 const PITCH = 24, LOT = 16, FREE_LOTS = 3;
 
@@ -26,6 +28,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     conc: M('#bdb8ae'), conc2: M('#cac5bc'), glass: M('#2b3238', { roughness: 0.25, metalness: 0.35 }),
     lit: M('#2b3238', { roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
     ground: M('#b9b4aa'), walk: M('#cfcac1'), street: M('#7a756c'), lawn: M('#7f8d72'), tree: M('#4b5a45'), trunk: M('#5a4a3a'), frame: M('#1f2224'),
+    beacon: M('#e2531f', { emissive: new THREE.Color('#e2531f'), emissiveIntensity: 0.6 }),
     free: new THREE.MeshBasicMaterial({ color: '#858076', transparent: true, opacity: 0.22 }),
   };
   const cob = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#2b3238'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#d9d5ce'; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) g.fillRect(i * 16 + 3, j * 16 + 3, 10, 10); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(5, 2.2); return t; })();
@@ -36,15 +39,119 @@ export function createCity(container, labelsEl, { onSelect }) {
   const gate = (g, x, z, w) => { for (let i = 0; i <= w / 0.35; i++) B(0.06, 1.5, 0.06, mat.frame, x - w / 2 + i * 0.35, 0, z, g); B(w, 0.08, 0.08, mat.frame, x, 1.45, z, g); };
   const wall = (g, w, d) => { B(w, 1.1, 0.25, mat.conc, 0, 0, d / 2, g); B(0.25, 1.1, d, mat.conc, -w / 2, 0, 0, g); B(0.25, 1.1, d, mat.conc, w / 2, 0, 0, g); B(w, 1.1, 0.25, mat.conc, 0, 0, -d / 2, g); };
 
-  function build(kind, name, stars) {
-    const g = new THREE.Group(), rnd = RAND(name); let top = 4;
+  // Buildings are generated from form(repo): the type sets the architecture, the repo's
+  // numbers set its size, and a hash of its name picks the variants. Each building is then
+  // merged into one mesh per material, so a city of hundreds stays light for the GPU.
+  mat.cob = new THREE.MeshStandardMaterial({ map: cob, roughness: 0.9 });
+  const fin = (g, x, z, h, y = 0) => B(0.14, h, 0.6, mat.conc, x, y, z, g);
+
+  function roof(g, w, d, y, kind, rnd, x = 0, z = 0) {
+    B(w + 0.3, 0.4, d + 0.3, mat.conc2, x, y, z, g); y += 0.4;
+    if (kind === 'garden') { B(w - 0.8, 0.2, d - 0.8, mat.lawn, x, y, z, g); tree(g, x + w * 0.25, z - d * 0.2, 0.45); }
+    if (kind === 'solar') { const n = Math.max(2, Math.floor(w / 2.2)); for (let i = 0; i < n; i++) { const p = B(1.7, 0.08, d * 0.55, mat.frame, x - w / 2 + 1.2 + i * 2.1, y + 0.3, z, g); p.rotation.x = -0.35; } }
+    if (kind === 'tank') B(1.8, 1.4, 1.5, mat.conc2, x - w / 2 + 1.4, y, z - d / 2 + 1.2, g);
+    if (kind === 'flat' && rnd() > 0.5) B(1.4, 1, 1.2, mat.conc2, x + w / 2 - 1.2, y, z + d / 2 - 1.1, g);
+    return y + (kind === 'tank' ? 1.4 : 0.3);
+  }
+
+  // One floor of facade: glass, optionally lit at night, dressed by the variant.
+  function floor(g, f, w, d, y, h, rnd, x = 0, z = 0) {
+    B(w - 0.3, h, d - 0.3, rnd() > 0.45 ? mat.lit : mat.glass, x, y, z, g);
+    if (f.facade === 'balcony') { B(w * 0.7, 0.18, 1, mat.conc, x, y, z + d / 2 + 0.3, g); B(w * 0.7, 0.9, 0.05, mat.frame, x, y + 0.18, z + d / 2 + 0.78, g); }
+    if (f.facade === 'cobogo' && rnd() > 0.4) { const p = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.45, h * 0.9), mat.cob); p.position.set(x - w * 0.2, y + h / 2, z + d / 2 - 0.1); g.add(p); }
+  }
+  // Vertical sun fins running the full height of a block (one mesh each, not one per floor).
+  function brise(g, w, d, y, h, x = 0, z = 0) { const n = Math.max(3, Math.floor(w / 1.1)); for (let i = 0; i < n; i++) fin(g, x - w / 2 + 0.5 + i * ((w - 1) / (n - 1)), z + d / 2 + 0.2, h, y); }
+
+  function build(b) {
+    const f = form(b), g = new THREE.Group(), body = new THREE.Group(), rnd = RAND(b.name); let top = 4;
     B(LOT, 0.2, LOT, mat.walk, 0, 0, 0, g);
-    if (kind === 'casa') { B(8, 3, 6, mat.conc, -1, 0, -1, g); band(g, 8.4, 6.4, 0.6, 1.8, rnd() > 0.5).position.x = -1; B(10, 0.4, 7.6, mat.conc2, -1, 3, -1, g); B(1.6, 1, 1.4, mat.conc2, 1.5, 3.4, -2, g); B(4, 0.12, 4, mat.lawn, 4.5, 0.2, 3.5, g); tree(g, 5, 4); wall(g, LOT - 1, LOT - 1); gate(g, -1, 7.4, 3); top = 4.4; }
-    if (kind === 'sobrado') { B(9, 3, 6, mat.conc, -1, 0, 0, g); band(g, 9.4, 6.4, 0.5, 2, rnd() > 0.4).position.x = -1; B(9.6, 3, 6.4, mat.conc2, 0, 3, -0.6, g); const pc = new THREE.Mesh(new THREE.PlaneGeometry(5, 2.2), new THREE.MeshStandardMaterial({ map: cob, roughness: 0.9 })); pc.position.set(-1.6, 4.5, 2.62); g.add(pc); band(g, 9.95, 6.8, 3.6, 1.8, rnd() > 0.3).position.set(1.6, 4.5, -0.6); for (let i = 0; i < 7; i++) B(0.12, 2.8, 0.7, mat.conc, 4.9, 3.1, -3.4 + i * 0.95, g); wall(g, LOT - 1, LOT - 1); gate(g, 1, 7.4, 3.6); tree(g, 5.5, 5); top = 6.4; }
-    if (kind === 'predio') { for (const [x, z] of [[-3, -2.5], [3, -2.5], [-3, 2.5], [3, 2.5]]) B(0.5, 2.6, 0.5, mat.conc, x, 0, z, g); B(4, 2.4, 3, mat.glass, 0, 0, 0, g); const n = 4 + Math.floor(rnd() * 3); for (let k = 0; k < n; k++) { const y = 2.6 + k * 3; B(8, 0.6, 7, mat.conc, 0, y, 0, g); band(g, 8, 7, y + 0.6, 2.4, rnd() > 0.45); for (let i = 0; i < 8; i++) B(0.8, 2.4, 0.12, mat.conc2, -3.5 + i, y + 0.6, 3.6, g); } top = 2.6 + n * 3; B(8, 0.5, 7, mat.conc, 0, top, 0, g); B(2, 1.4, 1.6, mat.conc2, -2, top + 0.5, -2, g); top += 1; tree(g, -6, 5); tree(g, 6, -5); }
-    if (kind === 'condominio') { for (const x of [-4.5, 0, 4.5]) { const h = 3 + Math.floor(rnd() * 2) * 3; B(3.8, h, 9, mat.conc, x, 0, -1, g); for (let y = 0.6; y < h - 0.4; y += 3) band(g, 4.2, 9.4, y, 1.9, rnd() > 0.4).position.x = x; top = Math.max(top, h); } B(2.4, 2.2, 2, mat.conc2, 4.5, 0, 5.6, g); wall(g, LOT - 1, LOT - 1); tree(g, -5.5, 5.5); tree(g, -2.5, 5.5); }
-    if (kind === 'arranha') { B(12, 3, 12, mat.conc2, 0, 0, 0, g); band(g, 12, 12, 0.4, 2.2, true); const n = Math.min(22, 10 + Math.floor(Math.log10(Math.max(stars, 5000) / 5000 + 1) * 10)); for (let k = 0; k < n; k++) { const y = 3 + k * 2.4; B(6.6, 0.5, 6.6, mat.conc, 0, y, 0, g); band(g, 6.6, 6.6, y + 0.5, 1.9, rnd() > 0.4); } top = 3 + n * 2.4; B(5, 1.2, 5, mat.conc2, 0, top, 0, g); B(0.15, 5, 0.15, mat.frame, 0, top + 1.2, 0, g); const a = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), M('#e2531f', { emissive: new THREE.Color('#e2531f'), emissiveIntensity: 0.6 })); a.position.set(0, top + 6.4, 0); g.add(a); top += 6; tree(g, -7, 7); tree(g, 7, 7); }
+    g.add(body);
+    const H = 3; // storey height
+
+    if (f.kind === 'casa') {
+      const w = f.w, d = f.d, x = -1, z = -1;
+      for (let k = 0; k < f.floors; k++) { B(w, H, d, mat.conc, x, k * H, z, body); floor(body, f, w + 0.4, d + 0.4, k * H + 0.6, 1.8, rnd, x, z); }
+      if (f.garage) { B(3.4, 2.6, 4.2, mat.conc2, x + w / 2 + 1.7, 0, z + d / 2 - 2.1, body); B(2.8, 2, 0.1, mat.frame, x + w / 2 + 1.7, 0, z + d / 2, body); }
+      top = roof(body, w, d, f.floors * H, f.roof, rnd, x, z);
+      B(3.5, 0.12, 3.5, mat.lawn, 4.5, 0.2, 4.5, body); tree(body, 5, 4.5);
+      wall(body, LOT - 1, LOT - 1); gate(body, -1, 7.4, 3);
+    }
+
+    if (f.kind === 'sobrado') {
+      const w = f.w, d = f.d, cz = f.cantilever;
+      B(w, H, d, mat.conc, -0.5, 0, 0.5, body); floor(body, f, w + 0.4, d + 0.4, 0.6, 2, rnd, -0.5, 0.5);
+      for (let k = 1; k < f.floors; k++) { B(w + 0.6, H, d + 0.4, mat.conc2, 0, k * H, 0.5 - cz, body); floor(body, f, w + 1, d + 0.8, k * H + 0.6, 1.8, rnd, 0, 0.5 - cz); }
+      if (f.facade === 'brise') brise(body, w, d + 0.4 - 2 * cz, H, (f.floors - 1) * H, 0, 0.5 - cz);
+      top = roof(body, w + 0.6, d + 0.4, f.floors * H, f.roof, rnd, 0, 0.5 - cz);
+      wall(body, LOT - 1, LOT - 1); gate(body, 1, 7.4, 3.6); tree(body, 5.5, 5.5);
+    }
+
+    if (f.kind === 'predio') {
+      const w = f.w, d = f.d;
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) B(0.5, 2.6, 0.5, mat.conc, sx * (w / 2 - 0.6), 0, sz * (d / 2 - 0.6), body);
+      B(w * 0.5, 2.4, d * 0.45, mat.glass, 0, 0, 0, body);
+      for (let k = 0; k < f.floors; k++) { const y = 2.6 + k * H; B(w, 0.6, d, mat.conc, 0, y, 0, body); floor(body, f, w, d, y + 0.6, 2.4, rnd); }
+      top = 2.6 + f.floors * H;
+      if (f.facade === 'brise') brise(body, w, d, 2.6, f.floors * H);
+      top = roof(body, w, d, top, f.roof, rnd);
+      B(2, 1.4, 1.6, mat.conc2, -w / 4, top - 0.3, -d / 4, body); top += 1.1;
+      tree(body, -6.2, 6); tree(body, 6.2, -6); if (w < 9) tree(body, 6, 6, 0.8);
+    }
+
+    if (f.kind === 'condominio') {
+      const n = f.blocks, bw = Math.min(3.8, 12 / n + 0.4), bd = 8.5;
+      const spots = [];
+      for (let i = 0; i < n; i++) {
+        const t = n === 1 ? 0 : i / (n - 1), x = -6 + bw / 2 + t * (12 - bw);
+        if (f.layout === 'row') spots.push([x, -1, 0]);
+        else if (f.layout === 'staggered') spots.push([x, i % 2 ? 0.5 : -2.5, 0]);
+        else if (f.layout === 'L') spots.push(i < Math.ceil(n / 2) ? [-6 + bw / 2 + i * (bw + 0.6), -3.5, 0] : [3.8, -3.5 + (i - Math.ceil(n / 2) + 1) * 4.2, 1]);
+        else spots.push(i === 0 ? [-4.6, 0, 1] : i === n - 1 ? [4.6, 0, 1] : [-4.6 + bw + 0.4 + ((i - 1) / Math.max(1, n - 3)) * (9.2 - 2 * bw - 0.8), -4.2, 0]);
+      }
+      spots.forEach(([x, z, side], i) => {
+        const h = f.heights[i] * H, w = side ? bd * 0.75 : bw, d = side ? bw : bd * (f.layout === 'U' ? 0.55 : 1);
+        B(w, h, d, i % 2 ? mat.conc2 : mat.conc, x, 0, z, body);
+        for (let y = 0.6; y < h - 0.4; y += H) floor(body, { facade: f.facade === 'balcony' ? 'bands' : f.facade }, w + 0.4, d + 0.4, y, 1.9, rnd, x, z);
+        top = Math.max(top, roof(body, w, d, h, i === 0 ? f.roof : 'flat', rnd, x, z));
+      });
+      B(2.4, 2.2, 2, mat.conc2, 5, 0, 6, body); wall(body, LOT - 1, LOT - 1); tree(body, -5.5, 6); tree(body, -2.5, 6);
+    }
+
+    if (f.kind === 'arranha') {
+      const p = f.podium, fh = 2.4;
+      B(p, 3, p, mat.conc2, 0, 0, 0, body); B(p - 0.3, 2.2, p - 0.3, mat.glass, 0, 0.4, 0, body);
+      const cuts = [0.55, 0.78].slice(0, f.setbacks);
+      let w = f.w, y = 3;
+      for (let k = 0; k < f.floors; k++) {
+        if (cuts.length && k === Math.round(f.floors * cuts[0])) { cuts.shift(); B(w + 0.4, 0.5, w + 0.4, mat.conc, 0, y, 0, body); y += 0.5; w = Math.max(3.5, w - 1.6); }
+        B(w, 0.5, w, mat.conc, 0, y, 0, body); B(w - 0.3, fh - 0.5, w - 0.3, rnd() > 0.4 ? mat.lit : mat.glass, 0, y + 0.5, 0, body); y += fh;
+      }
+      if (f.facade === 'brise') for (const s of [-1, 1]) { const n = Math.max(3, Math.floor(w / 1.4)); for (let i = 0; i < n; i++) { B(0.14, y - 3, 0.5, mat.conc, -w / 2 + 0.5 + i * ((w - 1) / (n - 1)), 3, s * (w / 2 + 0.15), body); } }
+      top = y; B(w * 0.75, 1.2, w * 0.75, mat.conc2, 0, top, 0, body); top += 1.2;
+      const beacon = () => { const a = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), mat.beacon); a.position.set(0, top + 0.3, 0); body.add(a); };
+      if (f.crown === 'antenna') { B(0.15, 5, 0.15, mat.frame, 0, top, 0, body); top += 5; beacon(); }
+      if (f.crown === 'spire') { const c = new THREE.Mesh(new THREE.ConeGeometry(w * 0.3, 6, 4), mat.conc2); c.position.set(0, top + 3, 0); c.rotation.y = Math.PI / 4; c.castShadow = true; body.add(c); top += 6; beacon(); }
+      if (f.crown === 'crown') { for (const [a, b2] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) B(a ? 0.3 : w, 2.4, b2 ? 0.3 : w, mat.frame, a * (w / 2 - 0.15), top, b2 * (w / 2 - 0.15), body); top += 2.4; }
+      if (f.crown === 'helipad') { const h = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.42, w * 0.42, 0.2, 16), mat.frame); h.position.set(0, top + 0.1, 0); body.add(h); B(0.3, 0.05, w * 0.35, mat.beacon, 0, top + 0.2, 0, body); top += 0.4; }
+      tree(body, -7, 7); tree(body, 7, 7);
+    }
+
+    body.rotation.y = f.turn * Math.PI / 2;
+    merge(g);
     g.userData.top = top; return g;
+  }
+
+  // Collapse a building into one mesh per material: hundreds of boxes become a handful of draws.
+  function merge(g) {
+    g.updateMatrixWorld(true);
+    const buckets = new Map();
+    g.traverse((o) => { if (!o.isMesh) return; const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); geo.deleteAttribute('uv'); if (o.material.map) return; (buckets.get(o.material) || buckets.set(o.material, []).get(o.material)).push(geo); });
+    const keep = []; g.traverse((o) => { if (o.isMesh && o.material.map) keep.push(o); });
+    keep.forEach((o) => { o.updateMatrixWorld(true); o.matrix.copy(o.matrixWorld); o.matrixAutoUpdate = false; });
+    g.clear(); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0);
+    for (const [m, list] of buckets) { const mesh = new THREE.Mesh(mergeGeometries(list), m); mesh.castShadow = mesh.receiveShadow = true; g.add(mesh); }
+    keep.forEach((o) => g.add(o));
   }
 
   // ---------- grid ----------
@@ -87,7 +194,7 @@ export function createCity(container, labelsEl, { onSelect }) {
 
   function add(b, grow) {
     if (lots.has(b.name)) return;
-    const p = lotPos(b.lot), g = build(b.kind, b.name, b.stars); g.position.copy(p); world.add(g);
+    const p = lotPos(b.lot), g = build(b); g.position.copy(p); world.add(g);
     g.traverse((o) => { if (o.isMesh) o.userData.name = b.name; });
     const lab = mkLabel(b.displayName || b.name); lab.onclick = () => select(b.name, true);
     lots.set(b.name, { ...b, g, p, top: g.userData.top, lab, grow: grow && !still ? 0 : null });
