@@ -117,7 +117,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     }
 
     if (f.kind === 'condominio') {
-      const n = f.blocks, bw = Math.min(3.8, 12 / n + 0.4), bd = 8.5;
+      const n = f.blocks, bw = Math.min(3.8, 12 / n + 0.4), bd = f.depth || 8.5;
       const spots = [];
       for (let i = 0; i < n; i++) {
         const t = n === 1 ? 0 : i / (n - 1), x = -6 + bw / 2 + t * (12 - bw);

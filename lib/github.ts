@@ -12,6 +12,8 @@ export type RepoInfo = {
   contributors: number;
   /** Repo size in KB, as GitHub reports it. Older buildings may not have it. */
   size?: number;
+  /** KB of actual source code, summed from GitHub's languages breakdown (no history, no binaries). */
+  code?: number;
   /** Workspace packages or services, for monorepos. */
   packages?: number;
   kind: Kind;
@@ -100,6 +102,16 @@ export async function fetchRepo(name: string): Promise<RepoInfo> {
     deps.push(...[...t.matchAll(/["']([A-Za-z0-9_.-]+)\s*[<>=~!\[;"']/g)].map((m) => m[1].toLowerCase()));
   }
 
+  // Code size: GitHub's `size` counts git history and binaries (images, datasets), so a small
+  // repo full of PNGs looks huge. The languages endpoint gives bytes of real code. One request.
+  let code = 0;
+  try {
+    const l = await gh(`/repos/${full}/languages`);
+    if (l) code = Math.round(Object.values((await l.json()) as Record<string, number>).reduce((a, b) => a + b, 0) / 1024);
+  } catch (e) {
+    if (e instanceof RepoError && e.code === 'rate_limit') throw e;
+  }
+
   // Monorepos: count the packages/apps/services folders' children, to size the condo.
   let packages = 0;
   for (const dir of ['packages', 'apps', 'services', 'libs']) {
@@ -122,6 +134,7 @@ export async function fetchRepo(name: string): Promise<RepoInfo> {
     forks: r.forks_count,
     contributors,
     size: r.size,
+    code,
     packages,
     kind: kind as Kind,
     reasons,
