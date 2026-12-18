@@ -12,11 +12,20 @@ export function watchRepos(onChange: (repos: Building[]) => void, onError?: (e: 
     (async () => {
       try {
         const { initializeApp, getApps } = await import('firebase/app');
-        const { getFirestore, collection, query, orderBy, onSnapshot } = await import('firebase/firestore');
+        const { initializeFirestore, getFirestore, collection, query, orderBy, onSnapshot } = await import('firebase/firestore');
         const app = getApps()[0] || initializeApp(JSON.parse(raw));
-        const q = query(collection(getFirestore(app), 'repos'), orderBy('lot'));
+        let db;
+        try {
+          // Long polling when the streaming channel is blocked (Safari, proxies, VPNs).
+          db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+        } catch {
+          db = getFirestore(app);
+        }
+        const q = query(collection(db, 'repos'), orderBy('lot'));
         if (cancelled) return;
         stop = onSnapshot(q, (snap) => onChange(snap.docs.map((d) => d.data() as Building)), (e) => {
+          // permission-denied means firestore.rules is not published; fall back to the API.
+          console.warn('RepoVille: live updates unavailable, polling instead.', (e as { code?: string }).code || e);
           onError?.(e);
           stop = poll(onChange);
         });
@@ -30,13 +39,14 @@ export function watchRepos(onChange: (repos: Building[]) => void, onError?: (e: 
   return poll(onChange);
 }
 
-function poll(onChange: (repos: Building[]) => void, every = 4000): () => void {
+function poll(onChange: (repos: Building[]) => void, every = 10000): () => void {
   let last = '';
   let timer = 0;
   let alive = true;
   const tick = async () => {
     try {
-      const res = await fetch('/api/repos', { cache: 'no-store' });
+      const res = await fetch('/api/repos');
+      if (!res.ok) throw new Error(String(res.status));
       const { repos } = (await res.json()) as { repos: Building[] };
       const sig = repos.map((r) => r.name).join(',');
       if (sig !== last) { last = sig; onChange(repos); }

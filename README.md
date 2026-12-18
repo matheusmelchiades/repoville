@@ -17,9 +17,11 @@ npm test                     # building rules, URL parsing and search
 |---|---|
 | `GITHUB_TOKEN` | Optional. Without it GitHub allows 60 calls an hour per IP, and each new repo uses 3. A fine-grained token with read-only access to public repositories raises that to 5,000. |
 | `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (collections `repos` and `meta`). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
-| `NEXT_PUBLIC_FIREBASE_CONFIG` | The web app config JSON from Firebase (Project settings › Your apps › Web), on one line. With it browsers listen to Firestore and new buildings show up within a second. Without it they poll the API every 4 seconds. |
+| `NEXT_PUBLIC_FIREBASE_CONFIG` | The web app config JSON from Firebase (Project settings › Your apps › Web), on one line. With it browsers listen to Firestore and new buildings show up within a second. Without it they poll the API every 10 seconds. |
 
-For real-time updates, publish `firestore.rules`: anyone may read `repos`, nobody may write from the browser.
+For real-time updates, publish `firestore.rules`: anyone may read `repos`, nobody may write from the browser. Without the rules, Safari reports the blocked listener as an "access control checks" error and the page falls back to polling.
+
+`GET /api/repos` keeps the city in memory for 5 seconds and lets the CDN cache it, so open tabs don't burn the Firestore free quota.
 
 ## How the building type is chosen
 
