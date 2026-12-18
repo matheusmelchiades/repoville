@@ -16,10 +16,11 @@ npm test                     # building rules, URL parsing and search
 | Variable | What for |
 |---|---|
 | `GITHUB_TOKEN` | Optional. Without it GitHub allows 60 calls an hour per IP, and each new repo uses 3. A fine-grained token with read-only access to public repositories raises that to 5,000. |
-| `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (collections `repos` and `meta`). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
-| `NEXT_PUBLIC_FIREBASE_CONFIG` | The web app config JSON from Firebase (Project settings › Your apps › Web), on one line. With it browsers listen to Firestore and new buildings show up within a second. Without it they poll the API every 10 seconds. |
+| `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (`meta/city`, chunked snapshots in `city`, and `repos` for duplicates). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
 
-For real-time updates, publish `firestore.rules`: anyone may read `repos`, nobody may write from the browser. Without the rules, Safari reports the blocked listener as an "access control checks" error and the page falls back to polling.
+Publish `firestore.rules`: it blocks all browser access, since only the server reads the database.
+
+**Cost.** Browsers poll `/api/repos` every 10 s, and the CDN caches that answer for 10 s, so the database sees about one refresh per region every 10 s however many people are watching. Each refresh reads one small doc (`meta/city`); the city itself (one doc per 400 buildings) is only re-read after a building is added. Adding a repo costs 3 reads and 3 writes.
 
 `GET /api/repos` keeps the city in memory for 5 seconds and lets the CDN cache it, so open tabs don't burn the Firestore free quota.
 
@@ -42,7 +43,7 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `app/api/repos/route.ts`: `GET` lists the city, `POST { url }` adds a repo.
 - `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
 - `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
-- `lib/live.ts`: real-time city through Firestore, or polling as a fallback.
+- `lib/live.ts`: keeps the city fresh by polling the cached API; pauses in hidden tabs.
 - `lib/search.mjs`: ranked search over owner, name, description, language and building type, tolerant of typos.
 
 ## Not there yet

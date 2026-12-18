@@ -5,10 +5,10 @@ import { getStore, type Building } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
-// Every open tab asks for the whole city. Reading every Firestore document on each
-// request burns the free quota fast, so keep the list in memory for a few seconds and
-// let the CDN answer repeat requests too.
-const TTL_MS = 5000;
+// Every open tab asks for the city every few seconds. The CDN answers repeat requests
+// (s-maxage), so at most one request per region every TTL reaches this function, and the
+// store then reads one small doc unless something changed. Cost does not grow with visitors.
+const TTL_MS = 10000;
 let cache: { at: number; repos: Building[] } | null = null;
 
 function storeError(e: unknown) {
@@ -27,7 +27,7 @@ function storeError(e: unknown) {
 export async function GET() {
   try {
     if (!cache || Date.now() - cache.at > TTL_MS) cache = { at: Date.now(), repos: await getStore().list() };
-    return NextResponse.json({ repos: cache.repos }, { headers: { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=30' } });
+    return NextResponse.json({ repos: cache.repos }, { headers: { 'Cache-Control': 'public, s-maxage=10, stale-while-revalidate=60' } });
   } catch (e) {
     if (cache) return NextResponse.json({ repos: cache.repos, stale: true });
     return storeError(e);

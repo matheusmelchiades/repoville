@@ -9,7 +9,6 @@
     "test": "node --test lib/*.test.mjs"
   },
   "dependencies": {
-    "firebase": "^11.10.0",
     "firebase-admin": "^13.0.0",
     "next": "^15.1.0",
     "react": "^19.0.0",
