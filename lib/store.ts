@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import type { RepoInfo } from './github';
+import { adminApp } from './admin';
 
 // Where the city lives. With FIREBASE_SERVICE_ACCOUNT set, buildings go to Firestore
 // (collection "repos") and every visitor sees the same city. Without it they go to
@@ -11,7 +12,8 @@ export type Building = RepoInfo & { lot: number };
 interface Store {
   /** Changes whenever a building is added. Cheap: one small read. */
   version(): Promise<number>;
-  list(): Promise<Building[]>;
+  /** The whole city and its version, re-reading buildings only when the version moved. */
+  city(): Promise<{ version: number; repos: Building[] }>;
   get(name: string): Promise<Building | null>;
   add(info: RepoInfo): Promise<Building>;
 }
@@ -34,8 +36,8 @@ class FileStore implements Store {
       return 0;
     }
   }
-  async list() {
-    return this.read();
+  async city() {
+    return { version: await this.version(), repos: await this.read() };
   }
   async get(name: string) {
     return (await this.read()).find((b) => b.name === name) || null;
@@ -74,10 +76,8 @@ class FirestoreStore implements Store {
 
   private async fs() {
     if (!this.db) {
-      const { initializeApp, getApps, cert } = await import('firebase-admin/app');
       const { getFirestore } = await import('firebase-admin/firestore');
-      const app = getApps()[0] || initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT as string)) });
-      this.db = getFirestore(app);
+      this.db = getFirestore(await adminApp());
     }
     return this.db;
   }
@@ -89,14 +89,14 @@ class FirestoreStore implements Store {
     return meta?.version || 0;
   }
 
-  async list() {
+  async city() {
     const v = await this.version();
-    if (this.snap && this.snap.version === v) return this.snap.buildings;
+    if (this.snap && this.snap.version === v) return { version: v, repos: this.snap.buildings };
     const db = await this.fs();
     const docs = await db.collection('city').get();
     const buildings = docs.docs.flatMap((d) => (d.data().buildings || []) as Building[]).sort((a, b) => a.lot - b.lot);
     this.snap = { version: v, buildings };
-    return buildings;
+    return { version: v, repos: buildings };
   }
 
   async get(name: string) {
