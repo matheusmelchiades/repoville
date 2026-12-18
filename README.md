@@ -16,10 +16,18 @@ npm test                     # building rules, URL parsing and search
 | Variable | What for |
 |---|---|
 | `GITHUB_TOKEN` | Optional. Without it GitHub allows 60 calls an hour per IP, and each new repo uses 3. A fine-grained token with read-only access to public repositories raises that to 5,000. |
-| `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (collections `repos` and `meta`). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
-| `NEXT_PUBLIC_FIREBASE_CONFIG` | The web app config JSON from Firebase (Project settings › Your apps › Web), on one line. With it browsers listen to Firestore and new buildings show up within a second. Without it they poll the API every 10 seconds. |
+| `FIREBASE_DATABASE_URL` | Optional. Realtime Database URL (`https://<project>-default-rtdb.firebaseio.com`). With it, the server pings open tabs when a repo is added. |
+| `NEXT_PUBLIC_FIREBASE_CONFIG` | Optional. Firebase web config JSON on one line, including `databaseURL`. With it, tabs get new buildings within a second; without it they poll every 30 s. |
+| `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (`meta/city`, chunked snapshots in `city`, and `repos` for duplicates). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
 
-For real-time updates, publish `firestore.rules`: anyone may read `repos`, nobody may write from the browser. Without the rules, Safari reports the blocked listener as an "access control checks" error and the page falls back to polling.
+Publish `firestore.rules` (Firestore) and `database.rules.json` (Realtime Database). Browsers may only read the `/city` ping node; the server writes with the Admin SDK.
+
+**How it stays fast and cheap**
+
+- *Data:* the city lives in Firestore as chunk docs (400 buildings each) plus a `version` on `meta/city`. `GET /api/repos?v=<version>` is cached by the CDN for a year, because a version never changes, so each version is read from Firestore about once per region.
+- *Push:* adding a repo writes `{ version, last }` (~1 KB) to the Realtime Database node `/city`. Open tabs receive it and add the building straight to the scene, with no fetch and no Firestore read. Realtime Database bills bytes sent, not documents, so 1,000 tabs cost ~1 MB per new building.
+- *Fallback:* if push isn't configured or can't connect (the free plan allows 100 live connections), tabs poll `/api/repos` every 30 s. That answer is CDN-cached for 10 s, so viewers don't multiply reads.
+- Hidden tabs disconnect and stop polling.
 
 `GET /api/repos` keeps the city in memory for 5 seconds and lets the CDN cache it, so open tabs don't burn the Firestore free quota.
 
@@ -42,7 +50,8 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `app/api/repos/route.ts`: `GET` lists the city, `POST { url }` adds a repo.
 - `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
 - `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
-- `lib/live.ts`: real-time city through Firestore, or polling as a fallback.
+- `lib/ping.ts`: server side of the push; writes `{ version, last }` to the Realtime Database.
+- `lib/live.ts`: keeps the city fresh: Realtime Database ping, with polling of the cached API as fallback.
 - `lib/search.mjs`: ranked search over owner, name, description, language and building type, tolerant of typos.
 
 ## Not there yet
