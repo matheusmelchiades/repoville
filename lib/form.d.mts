@@ -1,5 +1,5 @@
 export type Form = {
-  kind: string; shape: string; rhythm: string; tone: string; glass: string; storey: number; roof: string; facade: string; crown: string; layout: string; turn: number; seed: number;
+  kind: string; shape: string; rhythm: string; tone: string; glass: string; storey: number; roof: string; facade: string; crown: string; layout: string; seed: number;
   size?: number; depth?: number; floors?: number; w?: number; d?: number; garage?: boolean; cantilever?: number;
   blocks?: number; heights?: number[]; setbacks?: number; podium?: number;
 };

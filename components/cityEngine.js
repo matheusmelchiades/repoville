@@ -1,10 +1,11 @@
-// Three.js city. Each repo is a Concreto building on a lot of a growing grid.
+// Three.js city. Each repo is a Concreto building on a lot of a growing city plan.
 import * as THREE from 'three';
-import { spiral, ringOf } from '../lib/layout.mjs';
+import { LOT, lotAt, piecesUpTo } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
 
-const PITCH = 24, LOT = 16, FREE_LOTS = 3;
-const CHUNK = 5; // lots per side of a chunk, the unit the GPU draws and culls
+const FREE_LOTS = 3;
+const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
+const PIECES = 16; // blocks, parks and plazas laid out at a time as the city grows
 const FOG_NEAR = 180, FOG_FAR = 520;
 const LABEL_MAX = 80, LABEL_DIST = 260; // labels on screen at once, nearest first
 const BUILD_MS = 8; // time per frame spent raising buildings while the city loads
@@ -38,9 +39,17 @@ export function createCity(container, labelsEl, { onSelect }) {
     glass: M('#ffffff', { ...VC, roughness: 0.25, metalness: 0.35 }),
     lit: M('#ffffff', { ...VC, roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
     beacon: M('#e2531f', { emissive: new THREE.Color('#e2531f'), emissiveIntensity: 0.6 }),
-    ground: M('#b9b4aa'), walk: M('#cfcac1'), street: M('#7a756c'),
+    walk: M('#cfcac1'),
     stand: M('#ffffff'), // stand-ins take their colour from the instance
     free: new THREE.MeshBasicMaterial({ color: '#858076', transparent: true, opacity: 0.22 }),
+  };
+  // Flat ground layers. Each is pushed a little behind the one it lies under, so they never
+  // flicker from afar and never cover a building.
+  const flat = (day, night, depth) => ({ m: M(day, { polygonOffset: true, polygonOffsetFactor: depth, polygonOffsetUnits: depth * 4 }), day, night });
+  const ground = {
+    base: flat('#b9b4aa', '#2a2d30', 5), road: flat('#7a756c', '#1d2023', 4),
+    pad: flat('#b9b4aa', '#2a2d30', 3), green: flat('#8d9a80', '#272e26', 3),
+    lot: flat('#b9b4aa', '#2a2d30', 2), circle: flat('#7a756c', '#1d2023', 2), plaza: flat('#8d9a80', '#272e26', 1),
   };
   // A paint is what a part is made of: a shared material, plus a colour when it is per vertex.
   const paint = (m, c) => ({ m, c: c ? new THREE.Color(c) : null });
@@ -212,8 +221,8 @@ export function createCity(container, labelsEl, { onSelect }) {
       tree(body, -7, 7); tree(body, 7, 7);
     }
 
-    body.rotation.y = f.turn * Math.PI / 2;
-    return { top, ...bake(g, lotPos(b.lot)) };
+    const { x, z, angle } = lotAt(b.lot); g.rotation.y = angle;
+    return { top, ...bake(g, new THREE.Vector3(x, 0, z)) };
   }
 
   // The plain volume of a building, shown until its details are ready.
@@ -283,22 +292,41 @@ export function createCity(container, labelsEl, { onSelect }) {
   const changed = () => { redraw = true; r.shadowMap.needsUpdate = true; labelsDue = true; };
   const world = new THREE.Group(); sc.add(world);
   const streets = new THREE.Group(); world.add(streets);
-  const gr = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), shared.ground); gr.rotation.x = -Math.PI / 2; gr.receiveShadow = true; world.add(gr);
-  // Lots fill a square spiral from the centre; streets run between every lot.
-  const lotPos = (i) => { const [x, z] = spiral(i); return new THREE.Vector3(x * PITCH, 0, z * PITCH); };
-  let ring = -1;
+  const gr = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), ground.base.m); gr.rotation.x = -Math.PI / 2; gr.receiveShadow = true; world.add(gr);
+  const lotPos = (i) => { const { x, z } = lotAt(i); return new THREE.Vector3(x, 0, z); };
+  // Streets are what is left between the blocks: asphalt goes under everything, then the
+  // blocks, the parks and the plazas on top.
+  let laid = 0;
   const bounds = new THREE.Vector2(100, 100);
   function layout(n) {
-    const want = Math.max(1, ringOf(Math.max(0, n - 1)));
-    if (want === ring) return; ring = want;
+    const want = Math.ceil((lotAt(Math.max(0, n - 1)).piece + 4) / PIECES) * PIECES;
+    if (want <= laid) return; laid = want;
     empty(streets);
-    const roads = new THREE.Group(), trees = new THREE.Group(), road = paint(shared.street);
-    const half = (ring + 0.5) * PITCH, len = 2 * half + 40;
-    const plane = (w, h, x, z, y) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), road); s.rotation.x = -Math.PI / 2; s.position.set(x, y, z); roads.add(s); };
-    for (let i = -ring; i <= ring + 1; i++) { const c = (i - 0.5) * PITCH; plane(PITCH - LOT, len, c, 0, 0.02); plane(len, PITCH - LOT, 0, c, 0.025); }
-    for (let k = 0; k < (2 * ring + 1) * 10; k++) { const rr = RAND('t' + k), along = (rr() * 2 - 1) * half, line = (Math.floor(rr() * (2 * ring + 2)) - ring - 0.5) * PITCH + (rr() > 0.5 ? 2.2 : -2.2); if (rr() > 0.5) tree(trees, line, along, 0.8); else tree(trees, along, line, 0.8); }
-    const o = new THREE.Vector3(); assemble([bake(roads, o), bake(trees, o)], streets);
-    bounds.set(half + 20, half + 20);
+    const tris = new Map(Object.values(ground).map((l) => [l, []])), groves = new Map();
+    const fill = (layer, poly) => {
+      const [a, b, c] = poly, up = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0, out = tris.get(layer);
+      for (let i = 1; i < poly.length - 1; i++) for (const p of up ? [a, poly[i], poly[i + 1]] : [a, poly[i + 1], poly[i]]) out.push(p.x, 0.02, p.z);
+    };
+    const disc = (p, rad) => Array.from({ length: 40 }, (_, i) => ({ x: p.x + Math.sin(i * Math.PI / 20) * rad, z: p.z + Math.cos(i * Math.PI / 20) * rad }));
+    const square = ({ x, z, angle }) => { const c = Math.cos(angle) * LOT / 2, q = Math.sin(angle) * LOT / 2; return [{ x: x + c + q, z: z + c - q }, { x: x + c - q, z: z - q - c }, { x: x - c - q, z: z + q - c }, { x: x - c + q, z: z + q + c }]; };
+    let reach = 0;
+    for (const p of piecesUpTo(laid)) {
+      reach = Math.max(reach, Math.hypot(p.x, p.z));
+      if (p.kind === 'plaza') { fill(ground.circle, disc(p, p.road)); fill(ground.plaza, disc(p, p.r)); }
+      else { fill(ground.road, p.road); fill(p.green ? ground.green : ground.pad, p.pad); if (p.green) p.lots.forEach((l) => fill(ground.lot, square(l))); }
+      if (!p.trees.length && !p.centre) continue;
+      const key = Math.round(p.x / 240) + ',' + Math.round(p.z / 240); if (!groves.has(key)) groves.set(key, new THREE.Group());
+      const g = groves.get(key); p.trees.forEach((t) => tree(g, t.x, t.z, t.s));
+      if (p.centre) { const stone = paint(shared.solid, '#cac5bc'); B(9, 0.4, 9, stone, p.x, 0, p.z, g); B(5, 1, 5, stone, p.x, 0.4, p.z, g); B(1.6, 16, 1.6, stone, p.x, 1.4, p.z, g); }
+    }
+    for (const [layer, list] of tris) {
+      if (!list.length) continue;
+      const geo = new THREE.BufferGeometry(), up = new Int8Array(list.length); for (let i = 1; i < up.length; i += 3) up[i] = 127;
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(list, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(up, 3, true));
+      const mesh = new THREE.Mesh(geo, layer.m); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; streets.add(mesh);
+    }
+    const o = new THREE.Vector3(); for (const g of groves.values()) assemble([bake(g, o)], streets); // one mesh per area, so far trees are skipped
+    bounds.set(reach + 60, reach + 60);
   }
 
   // ---------- labels ----------
@@ -312,7 +340,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     let next = maxLot + 1;
     for (let k = 0; k < FREE_LOTS; k++, next++) {
       const p = lotPos(next), m = new THREE.Mesh(freeGeo, shared.free);
-      m.rotation.x = -Math.PI / 2; m.position.set(p.x, 0.05, p.z); world.add(m);
+      m.rotation.set(-Math.PI / 2, 0, lotAt(next).angle); m.position.set(p.x, 0.05, p.z); world.add(m);
       const lab = mkLabel('+ free lot', 'free'); lab.tabIndex = -1; lab.onclick = () => onSelect(null, 'free');
       freeLots.push({ mesh: m, lab, p, top: 0.5 });
     }
@@ -322,18 +350,18 @@ export function createCity(container, labelsEl, { onSelect }) {
   // Stand-ins: every building waiting for its details is a plain box on its lot, all drawn in
   // two calls, so no part of the city is ever empty.
   const waiting = [];
-  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), NONE = new THREE.Matrix4().makeScale(0, 0, 0);
+  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), NONE = new THREE.Matrix4().makeScale(0, 0, 0), UNIT = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
   function standIns() {
     const list = waiting.splice(0).filter((l) => !l.placed); if (!list.length) return;
     const make = (m) => { const o = new THREE.InstancedMesh(UNIT_BOX, m, list.length); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; world.add(o); return o; };
     const batch = { slabs: make(shared.walk), bodies: make(shared.stand), left: list.length };
     list.forEach((l, i) => {
       const f = form(l), v = massing(f), pal = paletteFor(f);
-      batch.slabs.setMatrixAt(i, _m.compose(_p.set(l.p.x, 0.1, l.p.z), _q.identity(), _s.set(LOT, 0.2, LOT)));
-      _q.setFromAxisAngle(UP, f.turn * Math.PI / 2); _p.set(v.x, v.h / 2, v.z).applyQuaternion(_q).add(l.p);
+      batch.slabs.setMatrixAt(i, _m.compose(_p.set(l.p.x, 0.1, l.p.z), _q.setFromAxisAngle(UP, lotAt(l.lot).angle), _s.set(LOT, 0.2, LOT)));
+      _p.set(v.x, v.h / 2, v.z).applyQuaternion(_q).add(l.p);
       batch.bodies.setMatrixAt(i, _m.compose(_p, _q, _s.set(v.w, v.h, v.d)));
       batch.bodies.setColorAt(i, _tone.copy(pal.conc.c).lerp(pal.glass.c, 0.45));
-      if (!l.parts) { l.top = v.h; l.box = new THREE.Box3().setFromCenterAndSize(_p, f.turn % 2 ? _s.set(v.d, v.h, v.w) : _s); }
+      if (!l.parts) { l.top = v.h; l.box = new THREE.Box3().copy(UNIT).applyMatrix4(_m); }
       l.stand = { batch, i };
     });
     changed();
@@ -345,12 +373,12 @@ export function createCity(container, labelsEl, { onSelect }) {
     if (--batch.left === 0) { for (const o of [batch.slabs, batch.bodies]) { world.remove(o); o.dispose(); } }
   }
 
-  // Buildings live in chunks of CHUNK x CHUNK lots. A chunk is drawn as a few meshes and
+  // Buildings live in square chunks of the map, whatever the angle of their street. A chunk is drawn as a few meshes and
   // rebuilt only when a building joins it.
   const chunks = new Map(), queue = [], growing = new Set();
   function register(b) {
-    const p = lotPos(b.lot), cx = Math.round(p.x / PITCH / CHUNK), cz = Math.round(p.z / PITCH / CHUNK), key = cx + ',' + cz;
-    if (!chunks.has(key)) { const g = new THREE.Group(); world.add(g); chunks.set(key, { g, lots: [], queued: false, x: cx * CHUNK * PITCH, z: cz * CHUNK * PITCH }); }
+    const p = lotPos(b.lot), cx = Math.round(p.x / CHUNK), cz = Math.round(p.z / CHUNK), key = cx + ',' + cz;
+    if (!chunks.has(key)) { const g = new THREE.Group(); world.add(g); chunks.set(key, { g, lots: [], queued: false, x: cx * CHUNK, z: cz * CHUNK }); }
     const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, parts: null, box: null, top: 4 };
     lots.set(b.name, l); maxLot = Math.max(maxLot, b.lot); return l;
   }
@@ -380,7 +408,7 @@ export function createCity(container, labelsEl, { onSelect }) {
   function setRepos(list) {
     const fresh = list.filter((b) => !lots.has(b.name)); fresh.forEach((b) => join(register(b)));
     if (fresh.length || !freeLots.length) refreshFree();
-    if (!framed && lots.size) { framed = true; const r = ringOf(maxLot + FREE_LOTS); target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + r * 45); } }
+    if (!framed && lots.size) { framed = true; target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + lotPos(maxLot).length() * 1.9); } }
 
   // ---------- camera ----------
   const target = new THREE.Vector3(0, 0, 0); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
@@ -433,7 +461,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
     shared.lit.emissiveIntensity = night ? 1.3 : 0;
     shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1); shared.stand.color.setScalar(night ? 0.55 : 1);
-    shared.ground.color.set(night ? '#2a2d30' : '#b9b4aa'); shared.street.color.set(night ? '#1d2023' : '#7a756c'); shared.walk.color.set(night ? '#383b3e' : '#cfcac1');
+    for (const l of Object.values(ground)) l.m.color.set(night ? l.night : l.day); shared.walk.color.set(night ? '#383b3e' : '#cfcac1');
     redraw = true;
   }
   setNight(false);
