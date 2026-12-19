@@ -10,6 +10,12 @@ export type RepoInfo = {
   stars: number;
   forks: number;
   contributors: number;
+  /** Repo size in KB, as GitHub reports it. Older buildings may not have it. */
+  size?: number;
+  /** KB of actual source code, summed from GitHub's languages breakdown (no history, no binaries). */
+  code?: number;
+  /** Workspace packages or services, for monorepos. */
+  packages?: number;
   kind: Kind;
   reasons: string[];
   url: string;
@@ -54,11 +60,15 @@ export async function fetchRepo(name: string): Promise<RepoInfo> {
   const full: string = r.full_name;
   const branch: string = r.default_branch || 'main';
 
-  // Contributors: one page of up to 5 is enough to tell "solo" from "team".
+  // Contributors: ask for one per page; the "last" page number in the Link header is the
+  // total. One request whatever the size of the team.
   let contributors = 0;
   try {
-    const c = await gh(`/repos/${full}/contributors?per_page=5&anon=1`);
-    if (c && c.status !== 204) contributors = ((await c.json()) as unknown[]).length;
+    const c = await gh(`/repos/${full}/contributors?per_page=1&anon=1`);
+    if (c && c.status !== 204) {
+      const last = (c.headers.get('link') || '').match(/[?&]page=(\d+)>;\s*rel="last"/);
+      contributors = last ? Number(last[1]) : ((await c.json()) as unknown[]).length;
+    }
   } catch (e) {
     if (e instanceof RepoError && e.code === 'rate_limit') throw e;
   }
@@ -92,6 +102,28 @@ export async function fetchRepo(name: string): Promise<RepoInfo> {
     deps.push(...[...t.matchAll(/["']([A-Za-z0-9_.-]+)\s*[<>=~!\[;"']/g)].map((m) => m[1].toLowerCase()));
   }
 
+  // Code size: GitHub's `size` counts git history and binaries (images, datasets), so a small
+  // repo full of PNGs looks huge. The languages endpoint gives bytes of real code. One request.
+  let code = 0;
+  try {
+    const l = await gh(`/repos/${full}/languages`);
+    if (l) code = Math.round(Object.values((await l.json()) as Record<string, number>).reduce((a, b) => a + b, 0) / 1024);
+  } catch (e) {
+    if (e instanceof RepoError && e.code === 'rate_limit') throw e;
+  }
+
+  // Monorepos: count the packages/apps/services folders' children, to size the condo.
+  let packages = 0;
+  for (const dir of ['packages', 'apps', 'services', 'libs']) {
+    if (!rootFiles.includes(dir)) continue;
+    try {
+      const p = await gh(`/repos/${full}/contents/${dir}?ref=${encodeURIComponent(branch)}`);
+      if (p) packages += ((await p.json()) as { type: string }[]).filter((x) => x.type === 'dir').length;
+    } catch (e) {
+      if (e instanceof RepoError && e.code === 'rate_limit') throw e;
+    }
+  }
+
   const { kind, reasons } = classify({ stars: r.stargazers_count, forks: r.forks_count, contributors, rootFiles, packageJson, deps });
   return {
     name: full.toLowerCase(),
@@ -101,6 +133,9 @@ export async function fetchRepo(name: string): Promise<RepoInfo> {
     stars: r.stargazers_count,
     forks: r.forks_count,
     contributors,
+    size: r.size,
+    code,
+    packages,
     kind: kind as Kind,
     reasons,
     url: r.html_url,

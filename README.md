@@ -51,6 +51,7 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
 - `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
 - `lib/ping.ts`: server side of the push; writes `{ version, last }` to the Realtime Database.
+- `lib/form.mjs`: turns a repo into its building (height, footprint, variants). Pure and tested.
 - `lib/live.ts`: keeps the city fresh: Realtime Database ping, with polling of the cached API as fallback.
 - `lib/search.mjs`: ranked search over owner, name, description, language and building type, tolerant of typos.
 
