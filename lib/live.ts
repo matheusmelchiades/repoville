@@ -1,5 +1,6 @@
 'use client';
 import type { Building } from './store';
+import { unpackCity, unpackText, type Packed, type Text } from './wire.mjs';
 
 // Keeps the city fresh, cheaply, in two layers:
 //
@@ -9,8 +10,8 @@ import type { Building } from './store';
 //    Firestore read. A tab that missed a ping fetches /api/repos?v=<version>, which the CDN
 //    keeps forever because a version never changes.
 // 2. Poll (fallback). If push is not configured, can't connect (Spark allows 100 live
-//    connections), or drops, the tab asks /api/repos every 30 s. That answer is CDN-cached
-//    too, so viewers never multiply database reads.
+//    connections), or drops, the tab asks /api/repos/version every 30 s: a few bytes, CDN-cached
+//    too, so viewers never multiply database reads. It downloads the city only if it changed.
 //
 // Hidden tabs disconnect and stop polling; they catch up when shown again.
 const POLL_MS = 30000;
@@ -18,7 +19,7 @@ const CONNECT_GRACE_MS = 8000;
 
 type Ping = { version: number; last?: Building };
 
-export function watchRepos(onChange: (repos: Building[]) => void, onError?: (e: unknown) => void): () => void {
+export function watchRepos(onChange: (repos: Building[], version: number) => void, onError?: (e: unknown) => void): () => void {
   let repos: Building[] = [];
   let version = 0;
   let alive = true;
@@ -33,16 +34,16 @@ export function watchRepos(onChange: (repos: Building[]) => void, onError?: (e: 
     version = v;
     const changed = next.length !== repos.length || next.some((r, i) => r.name !== repos[i]?.name);
     repos = next;
-    if (changed) onChange(repos);
+    if (changed) onChange(repos, version);
   };
 
   const load = async (v?: number) => {
     const res = await fetch(v ? `/api/repos?v=${v}` : '/api/repos');
     if (!res.ok) throw new Error(String(res.status));
-    const body = (await res.json()) as { repos: Building[]; version?: number };
+    const body = (await res.json()) as Packed & { version?: number };
     if (!alive) return;
     // Never step back: a CDN copy older than a ping we already applied is ignored.
-    if ((body.version || 0) >= version) publish(body.repos, body.version || 0);
+    if ((body.version || 0) >= version) publish(unpackCity(body), body.version || 0);
   };
 
   // One poll loop at most: every path goes through schedule(), which replaces the timer.
@@ -54,7 +55,11 @@ export function watchRepos(onChange: (repos: Building[]) => void, onError?: (e: 
     window.clearTimeout(pollTimer);
     if (!alive || pushLive || document.hidden || polling) return;
     polling = true;
-    try { await load(); } catch { /* offline for a moment */ }
+    try {
+      const res = await fetch('/api/repos/version');
+      const v = res.ok ? ((await res.json()) as { version: number }).version : 0;
+      if (alive && v > version) await load(v);
+    } catch { /* offline for a moment */ }
     polling = false;
     schedule(POLL_MS);
   };
@@ -113,6 +118,13 @@ export function watchRepos(onChange: (repos: Building[]) => void, onError?: (e: 
     document.removeEventListener('visibilitychange', onVisibility);
     cleanupPush();
   };
+}
+
+/** Descriptions and reasons of the whole city, fetched only when someone needs them. */
+export async function fetchText(version: number): Promise<Map<string, Text>> {
+  const res = await fetch(`/api/repos?v=${version}&text=1`);
+  if (!res.ok) throw new Error(String(res.status));
+  return unpackText(await res.json());
 }
 
 function parseConfig(): Record<string, string> | null {

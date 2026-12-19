@@ -7,7 +7,11 @@ const PITCH = 24, LOT = 16, FREE_LOTS = 3;
 const CHUNK = 5; // lots per side of a chunk, the unit the GPU draws and culls
 const FOG_NEAR = 180, FOG_FAR = 520;
 const LABEL_MAX = 80, LABEL_DIST = 260; // labels on screen at once, nearest first
-const BUILD_MS = 8; // time per frame spent raising buildings while the city loads
+const BUILD_MS = 5; // time per frame spent raising buildings
+// Distance from the camera to a chunk. Details are kept as far as the fog lets them be seen
+// and dropped a little further out, so going back and forth doesn't rebuild the same streets.
+// Stand-ins reach further: at the corners of a wide view the fog starts later.
+const DETAIL_IN = FOG_FAR, DETAIL_OUT = FOG_FAR + 100, STAND_IN = FOG_FAR * 1.35, STAND_OUT = FOG_FAR * 1.5;
 const GROW_MAX = 24; // more newcomers than this at once appear without the animation
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
@@ -319,52 +323,60 @@ export function createCity(container, labelsEl, { onSelect }) {
     layout(next); changed();
   }
 
-  // Stand-ins: every building waiting for its details is a plain box on its lot, all drawn in
-  // two calls, so no part of the city is ever empty.
-  const waiting = [];
-  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), NONE = new THREE.Matrix4().makeScale(0, 0, 0);
-  function standIns() {
-    const list = waiting.splice(0).filter((l) => !l.placed); if (!list.length) return;
-    const make = (m) => { const o = new THREE.InstancedMesh(UNIT_BOX, m, list.length); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; world.add(o); return o; };
-    const batch = { slabs: make(shared.walk), bodies: make(shared.stand), left: list.length };
-    list.forEach((l, i) => {
-      const f = form(l), v = massing(f), pal = paletteFor(f);
-      batch.slabs.setMatrixAt(i, _m.compose(_p.set(l.p.x, 0.1, l.p.z), _q.identity(), _s.set(LOT, 0.2, LOT)));
-      _q.setFromAxisAngle(UP, f.turn * Math.PI / 2); _p.set(v.x, v.h / 2, v.z).applyQuaternion(_q).add(l.p);
-      batch.bodies.setMatrixAt(i, _m.compose(_p, _q, _s.set(v.w, v.h, v.d)));
-      batch.bodies.setColorAt(i, _tone.copy(pal.conc.c).lerp(pal.glass.c, 0.45));
-      if (!l.parts) { l.top = v.h; l.box = new THREE.Box3().setFromCenterAndSize(_p, f.turn % 2 ? _s.set(v.d, v.h, v.w) : _s); }
-      l.stand = { batch, i };
-    });
-    changed();
-  }
-  const _tone = new THREE.Color();
-  function dropStandIn(l) {
-    if (!l.stand) return; const { batch, i } = l.stand; l.stand = null;
-    for (const o of [batch.slabs, batch.bodies]) { o.setMatrixAt(i, NONE); o.instanceMatrix.needsUpdate = true; }
-    if (--batch.left === 0) { for (const o of [batch.slabs, batch.bodies]) { world.remove(o); o.dispose(); } }
-  }
-
-  // Buildings live in chunks of CHUNK x CHUNK lots. A chunk is drawn as a few meshes and
-  // rebuilt only when a building joins it.
-  const chunks = new Map(), queue = [], growing = new Set();
+  // Buildings live in chunks of CHUNK x CHUNK lots. Near the camera a chunk is a few meshes
+  // with all the details. While those are being made it is a stand-in: a plain box per
+  // building, in two draw calls, so no street is ever empty. Beyond the fog it is nothing,
+  // so memory depends on what can be seen and not on the size of the city.
+  const chunks = new Map(), queue = new Set(), growing = new Set();
   function register(b) {
     const p = lotPos(b.lot), cx = Math.round(p.x / PITCH / CHUNK), cz = Math.round(p.z / PITCH / CHUNK), key = cx + ',' + cz;
-    if (!chunks.has(key)) { const g = new THREE.Group(); world.add(g); chunks.set(key, { g, lots: [], queued: false, x: cx * CHUNK * PITCH, z: cz * CHUNK * PITCH }); }
-    const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, parts: null, box: null, top: 4 };
+    if (!chunks.has(key)) { const g = new THREE.Group(), stand = new THREE.Group(); world.add(g, stand); chunks.set(key, { g, stand, lots: [], stale: true, x: cx * CHUNK * PITCH, z: cz * CHUNK * PITCH }); }
+    const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, placed: false, parts: null, box: null, top: 4 };
     lots.set(b.name, l); maxLot = Math.max(maxLot, b.lot); return l;
   }
   const raise = (l) => { if (!l.parts) Object.assign(l, build(l)); return l; };
-  function join(l) { if (!l.parts) waiting.push(l); l.chunk.lots.push(l); if (!l.chunk.queued) { l.chunk.queued = true; queue.push(l.chunk); } }
-  // Give queued buildings their details a little per frame, starting where the camera is
-  // looking (or flying to), so a big city never freezes the page.
+  // stale: the chunk's meshes don't show all of its buildings
+  function join(l) { l.chunk.lots.push(l); l.chunk.stale = true; clearStand(l.chunk); streamDue = true; }
+
+  const clearStand = (c) => { c.stand.children.forEach((o) => { o.dispose(); }); c.stand.clear(); };
+  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), _tone = new THREE.Color();
+  function standIn(c) {
+    const list = c.lots.filter((l) => !l.placed); if (!list.length) return;
+    const [slabs, bodies] = [shared.walk, shared.stand].map((m) => { const o = new THREE.InstancedMesh(UNIT_BOX, m, list.length); o.castShadow = o.receiveShadow = true; c.stand.add(o); return o; });
+    list.forEach((l, i) => {
+      const f = form(l), v = massing(f), pal = paletteFor(f);
+      slabs.setMatrixAt(i, _m.compose(_p.set(l.p.x, 0.1, l.p.z), _q.identity(), _s.set(LOT, 0.2, LOT)));
+      _q.setFromAxisAngle(UP, f.turn * Math.PI / 2); _p.set(v.x, v.h / 2, v.z).applyQuaternion(_q).add(l.p);
+      bodies.setMatrixAt(i, _m.compose(_p, _q, _s.set(v.w, v.h, v.d)));
+      bodies.setColorAt(i, _tone.copy(pal.conc.c).lerp(pal.glass.c, 0.45));
+      if (!l.box) { l.top = v.h; l.box = new THREE.Box3().setFromCenterAndSize(_p, f.turn % 2 ? _s.set(v.d, v.h, v.w) : _s); }
+    });
+    changed();
+  }
+  function drop(c) { empty(c.g); c.stale = true; for (const l of c.lots) { l.parts = null; l.placed = false; } changed(); }
+
+  // Decide what each chunk should be, from where the camera is and where it is flying to.
+  let streamDue = true;
+  function stream() {
+    streamDue = false;
+    const eyes = fly ? [cam.position, fly.to] : [cam.position];
+    for (const c of chunks.values()) {
+      const d = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK * PITCH / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK * PITCH / 2))));
+      if (d > DETAIL_OUT && (c.g.children.length || queue.has(c))) { queue.delete(c); drop(c); }
+      if (c.stale && d < DETAIL_IN) queue.add(c);
+      if (d > STAND_OUT) clearStand(c); else if (c.stale && d < STAND_IN && !c.stand.children.length) standIn(c);
+    }
+  }
+  // Give queued chunks their details a little per frame, starting where the camera is looking
+  // (or flying to), so a big city never freezes the page.
   function work() {
     const end = performance.now() + BUILD_MS, at = fly ? fly.to : target, far = (c) => (c.x - at.x) ** 2 + (c.z - at.z) ** 2;
-    while (queue.length) {
-      const c = queue.reduce((a, b) => (far(b) < far(a) ? b : a));
+    while (queue.size) {
+      const c = [...queue].reduce((a, b) => (far(b) < far(a) ? b : a));
       for (const l of c.lots) { if (l.parts) continue; if (performance.now() > end) return; raise(l); }
-      empty(c.g); assemble(c.lots, c.g); c.lots.forEach((l) => { l.placed = true; dropStandIn(l); if (l.solo) { empty(l.solo); world.remove(l.solo); l.solo = null; } });
-      c.queued = false; queue.splice(queue.indexOf(c), 1); changed();
+      empty(c.g); assemble(c.lots, c.g); clearStand(c); c.stale = false; queue.delete(c);
+      c.lots.forEach((l) => { l.placed = true; if (l.solo) { empty(l.solo); world.remove(l.solo); l.solo = null; } });
+      changed();
       if (performance.now() > end) return;
     }
   }
@@ -472,16 +484,16 @@ export function createCity(container, labelsEl, { onSelect }) {
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
     if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
     else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
-    if (waiting.length) standIns();
-    if (queue.length) work();
     for (const l of growing) {
       l.grow = Math.min(1, l.grow + dt * 0.45); l.scale = l.solo.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); redraw = r.shadowMap.needsUpdate = true;
       if (l.grow >= 1) { growing.delete(l); join(l); } // its own meshes go when the chunk is rebuilt
     }
     const seen = [target.x, target.y, target.z, yaw, pitch, dist].join();
-    if (seen !== view) { view = seen; redraw = labelsDue = true; }
+    if (seen !== view) { view = seen; redraw = labelsDue = streamDue = true; camUpdate(); cam.updateMatrixWorld(); }
+    if (streamDue) stream();
+    if (queue.size) work();
     if (redraw) {
-      camUpdate(); cam.updateMatrixWorld(); sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
+      sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
       const at = target.toArray().join(); if (at !== shadowAt) { shadowAt = at; r.shadowMap.needsUpdate = true; }
     }
     // While the camera moves, choose labels a few times a second and once more when it stops.

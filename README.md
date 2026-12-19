@@ -26,7 +26,7 @@ Publish `firestore.rules` (Firestore) and `database.rules.json` (Realtime Databa
 
 - *Data:* the city lives in Firestore as chunk docs (400 buildings each) plus a `version` on `meta/city`. `GET /api/repos?v=<version>` is cached by the CDN for a year, because a version never changes, so each version is read from Firestore about once per region.
 - *Push:* adding a repo writes `{ version, last }` (~1 KB) to the Realtime Database node `/city`. Open tabs receive it and add the building straight to the scene, with no fetch and no Firestore read. Realtime Database bills bytes sent, not documents, so 1,000 tabs cost ~1 MB per new building.
-- *Fallback:* if push isn't configured or can't connect (the free plan allows 100 live connections), tabs poll `/api/repos` every 30 s. That answer is CDN-cached for 10 s, so viewers don't multiply reads.
+- *Fallback:* if push isn't configured or can't connect (the free plan allows 100 live connections), tabs poll `/api/repos/version` every 30 s: a few bytes, CDN-cached for 10 s, so viewers don't multiply reads. They download the city only when the version moved.
 - Hidden tabs disconnect and stop polling.
 
 `GET /api/repos` keeps the city in memory for 5 seconds and lets the CDN cache it, so open tabs don't burn the Firestore free quota.
@@ -48,6 +48,8 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `app/page.tsx`: the single page, with search, the building panel and day/night.
 - `components/cityEngine.js`: the Three.js city, free camera with eased zoom, and the five Concreto buildings.
 - `app/api/repos/route.ts`: `GET` lists the city, `POST { url }` adds a repo.
+- `app/api/repos/version/route.ts`: the city's version, for polling.
+- `lib/wire.mjs`: the compact format the city travels in. Descriptions and reasons go apart (`?text=1`), fetched on the first search or open building.
 - `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
 - `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
 - `lib/ping.ts`: server side of the push; writes `{ version, last }` to the Realtime Database.
