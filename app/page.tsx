@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCity } from '@/components/cityEngine';
 import { TYPES, KIND_TEXT, parseRepo } from '@/lib/classify.mjs';
-import { searchRepos } from '@/lib/search.mjs';
+import { searchRepos, warmSearch } from '@/lib/search.mjs';
 import { watchRepos } from '@/lib/live';
 import type { Building } from '@/lib/store';
 
@@ -79,6 +79,7 @@ export default function Home() {
 
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
 
+  useEffect(() => warmSearch(repos), [repos]);
   const parsed = parseRepo(q);
   const options: Option[] = useMemo(() => {
     const hits = searchRepos(q, repos, 7).map((repo) => ({ type: 'repo' as const, repo }));
