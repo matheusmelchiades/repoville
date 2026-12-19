@@ -39,6 +39,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     lit: M('#ffffff', { ...VC, roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
     beacon: M('#e2531f', { emissive: new THREE.Color('#e2531f'), emissiveIntensity: 0.6 }),
     ground: M('#b9b4aa'), walk: M('#cfcac1'), street: M('#7a756c'),
+    stand: M('#ffffff'), // stand-ins take their colour from the instance
     free: new THREE.MeshBasicMaterial({ color: '#858076', transparent: true, opacity: 0.22 }),
   };
   // A paint is what a part is made of: a shared material, plus a colour when it is per vertex.
@@ -215,6 +216,16 @@ export function createCity(container, labelsEl, { onSelect }) {
     return { top, ...bake(g, lotPos(b.lot)) };
   }
 
+  // The plain volume of a building, shown until its details are ready.
+  function massing(f) {
+    if (f.kind === 'casa') return { w: f.w, d: f.d, h: f.floors * 3 + 0.4, x: -1, z: -1 };
+    if (f.kind === 'sobrado') return { w: f.w + 0.6, d: f.d + 0.4, h: f.floors * 3 + 0.4, x: 0, z: 0.5 - f.cantilever / 2 };
+    if (f.kind === 'predio') return { w: f.w, d: f.d, h: 3 + f.floors * 3, x: 0, z: 0 };
+    if (f.kind === 'condominio') return { w: 12, d: (f.depth || 8.5) * 0.8, h: (f.heights.reduce((a, h) => a + h, 0) / f.blocks) * 3, x: 0, z: -1 };
+    const slim = f.shape === 'twist' ? 0.8 : f.shape === 'tapered' ? 0.78 : 1;
+    return { w: f.w * slim, d: f.w * (f.shape === 'slab' ? 0.5 : f.shape === 'twin' ? 0.44 : slim), h: 3 + f.floors * f.storey, x: 0, z: 0 };
+  }
+
   // Turn scaffolding into vertices in world coordinates: one part per shared material, and the
   // box around them all. Colours are 16-bit because the dark tones need it.
   const _n = new THREE.Vector3(), _nm = new THREE.Matrix3();
@@ -308,26 +319,52 @@ export function createCity(container, labelsEl, { onSelect }) {
     layout(next); changed();
   }
 
+  // Stand-ins: every building waiting for its details is a plain box on its lot, all drawn in
+  // two calls, so no part of the city is ever empty.
+  const waiting = [];
+  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), NONE = new THREE.Matrix4().makeScale(0, 0, 0);
+  function standIns() {
+    const list = waiting.splice(0).filter((l) => !l.placed); if (!list.length) return;
+    const make = (m) => { const o = new THREE.InstancedMesh(UNIT_BOX, m, list.length); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; world.add(o); return o; };
+    const batch = { slabs: make(shared.walk), bodies: make(shared.stand), left: list.length };
+    list.forEach((l, i) => {
+      const f = form(l), v = massing(f), pal = paletteFor(f);
+      batch.slabs.setMatrixAt(i, _m.compose(_p.set(l.p.x, 0.1, l.p.z), _q.identity(), _s.set(LOT, 0.2, LOT)));
+      _q.setFromAxisAngle(UP, f.turn * Math.PI / 2); _p.set(v.x, v.h / 2, v.z).applyQuaternion(_q).add(l.p);
+      batch.bodies.setMatrixAt(i, _m.compose(_p, _q, _s.set(v.w, v.h, v.d)));
+      batch.bodies.setColorAt(i, _tone.copy(pal.conc.c).lerp(pal.glass.c, 0.45));
+      if (!l.parts) { l.top = v.h; l.box = new THREE.Box3().setFromCenterAndSize(_p, f.turn % 2 ? _s.set(v.d, v.h, v.w) : _s); }
+      l.stand = { batch, i };
+    });
+    changed();
+  }
+  const _tone = new THREE.Color();
+  function dropStandIn(l) {
+    if (!l.stand) return; const { batch, i } = l.stand; l.stand = null;
+    for (const o of [batch.slabs, batch.bodies]) { o.setMatrixAt(i, NONE); o.instanceMatrix.needsUpdate = true; }
+    if (--batch.left === 0) { for (const o of [batch.slabs, batch.bodies]) { world.remove(o); o.dispose(); } }
+  }
+
   // Buildings live in chunks of CHUNK x CHUNK lots. A chunk is drawn as a few meshes and
   // rebuilt only when a building joins it.
   const chunks = new Map(), queue = [], growing = new Set();
   function register(b) {
     const p = lotPos(b.lot), cx = Math.round(p.x / PITCH / CHUNK), cz = Math.round(p.z / PITCH / CHUNK), key = cx + ',' + cz;
-    if (!chunks.has(key)) { const g = new THREE.Group(); world.add(g); chunks.set(key, { g, lots: [], queued: false, far: Math.hypot(cx, cz) }); }
+    if (!chunks.has(key)) { const g = new THREE.Group(); world.add(g); chunks.set(key, { g, lots: [], queued: false, x: cx * CHUNK * PITCH, z: cz * CHUNK * PITCH }); }
     const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, parts: null, box: null, top: 4 };
     lots.set(b.name, l); maxLot = Math.max(maxLot, b.lot); return l;
   }
   const raise = (l) => { if (!l.parts) Object.assign(l, build(l)); return l; };
-  function join(l) { l.chunk.lots.push(l); if (!l.chunk.queued) { l.chunk.queued = true; queue.push(l.chunk); } }
-  // Raise queued buildings a little per frame, nearest to the centre first, so a big city
-  // appears from the middle out instead of freezing the page.
+  function join(l) { if (!l.parts) waiting.push(l); l.chunk.lots.push(l); if (!l.chunk.queued) { l.chunk.queued = true; queue.push(l.chunk); } }
+  // Give queued buildings their details a little per frame, starting where the camera is
+  // looking (or flying to), so a big city never freezes the page.
   function work() {
-    const end = performance.now() + BUILD_MS;
+    const end = performance.now() + BUILD_MS, at = fly ? fly.to : target, far = (c) => (c.x - at.x) ** 2 + (c.z - at.z) ** 2;
     while (queue.length) {
-      const c = queue[0];
+      const c = queue.reduce((a, b) => (far(b) < far(a) ? b : a));
       for (const l of c.lots) { if (l.parts) continue; if (performance.now() > end) return; raise(l); }
-      empty(c.g); assemble(c.lots, c.g); c.lots.forEach((l) => { l.placed = true; if (l.solo) { empty(l.solo); world.remove(l.solo); l.solo = null; } });
-      c.queued = false; queue.shift(); changed();
+      empty(c.g); assemble(c.lots, c.g); c.lots.forEach((l) => { l.placed = true; dropStandIn(l); if (l.solo) { empty(l.solo); world.remove(l.solo); l.solo = null; } });
+      c.queued = false; queue.splice(queue.indexOf(c), 1); changed();
       if (performance.now() > end) return;
     }
   }
@@ -342,7 +379,6 @@ export function createCity(container, labelsEl, { onSelect }) {
   let framed = false;
   function setRepos(list) {
     const fresh = list.filter((b) => !lots.has(b.name)); fresh.forEach((b) => join(register(b)));
-    queue.sort((a, b) => a.far - b.far);
     if (fresh.length || !freeLots.length) refreshFree();
     if (!framed && lots.size) { framed = true; const r = ringOf(maxLot + FREE_LOTS); target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + r * 45); } }
 
@@ -375,11 +411,12 @@ export function createCity(container, labelsEl, { onSelect }) {
   function pick(e) {
     const rc = cv.getBoundingClientRect(); mv.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(mv, cam);
     const o = ray.ray.origin, boxes = [];
-    for (const l of lots.values()) if (l.placed && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
+    for (const l of lots.values()) if (l.box && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
     boxes.sort((a, b) => a[0] - b[0]);
     let best = FOG_FAR, name = null;
     for (const [d, l] of boxes) {
       if (d > best) break;
+      if (!l.parts) { best = d; name = l.name; continue; } // still a stand-in: its box is all there is
       for (const { position: q } of l.parts.values()) for (let i = 0; i < q.length; i += 9) {
         if (!ray.ray.intersectTriangle(_a.fromArray(q, i), _b.fromArray(q, i + 3), _c.fromArray(q, i + 6), true, _hit)) continue;
         const t = _hit.distanceTo(o); if (t < best) { best = t; name = l.name; }
@@ -395,7 +432,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
     shared.lit.emissiveIntensity = night ? 1.3 : 0;
-    shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1);
+    shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1); shared.stand.color.setScalar(night ? 0.55 : 1);
     shared.ground.color.set(night ? '#2a2d30' : '#b9b4aa'); shared.street.color.set(night ? '#1d2023' : '#7a756c'); shared.walk.color.set(night ? '#383b3e' : '#cfcac1');
     redraw = true;
   }
@@ -416,7 +453,7 @@ export function createCity(container, labelsEl, { onSelect }) {
   const labels = new Map(), spare = [];
   function chooseLabels() {
     const near = [];
-    for (const l of lots.values()) { if (!l.placed) continue; const d = cam.position.distanceToSquared(l.p); if (d < LABEL_DIST * LABEL_DIST && project(l)) near.push([l === sel ? -1 : d, l]); }
+    for (const l of lots.values()) { if (!l.box) continue; const d = cam.position.distanceToSquared(l.p); if (d < LABEL_DIST * LABEL_DIST && project(l)) near.push([l === sel ? -1 : d, l]); }
     near.sort((a, b) => a[0] - b[0]); near.length = Math.min(near.length, LABEL_MAX);
     const keep = new Set(near.map((n) => n[1]));
     for (const [l, lab] of labels) if (!keep.has(l)) { labels.delete(l); lab.style.display = 'none'; lab.classList.remove('sel'); spare.push(lab); }
@@ -435,6 +472,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
     if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
     else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
+    if (waiting.length) standIns();
     if (queue.length) work();
     for (const l of growing) {
       l.grow = Math.min(1, l.grow + dt * 0.45); l.scale = l.solo.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); redraw = r.shadowMap.needsUpdate = true;
