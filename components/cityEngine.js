@@ -1,6 +1,6 @@
 // Three.js city. Each repo is a Concreto building on a lot of a growing city plan.
 import * as THREE from 'three';
-import { LOT, lotAt, piecesUpTo } from '../lib/layout.mjs';
+import { LOT, lotAt, piecesFor, piecesUpTo } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
 
 const FREE_LOTS = 3;
@@ -299,7 +299,7 @@ export function createCity(container, labelsEl, { onSelect }) {
   let laid = 0;
   const bounds = new THREE.Vector2(100, 100);
   function layout(n) {
-    const want = Math.ceil((lotAt(Math.max(0, n - 1)).piece + 4) / PIECES) * PIECES;
+    const want = Math.ceil((piecesFor(Math.max(0, n - 1)) + 3) / PIECES) * PIECES;
     if (want <= laid) return; laid = want;
     empty(streets);
     const tris = new Map(Object.values(ground).map((l) => [l, []])), groves = new Map();
