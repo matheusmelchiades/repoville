@@ -1,10 +1,14 @@
 // Three.js city. Each repo is a Concreto building on a lot of a growing grid.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { spiral, ringOf } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
 
 const PITCH = 24, LOT = 16, FREE_LOTS = 3;
+const CHUNK = 5; // lots per side of a chunk, the unit the GPU draws and culls
+const FOG_NEAR = 180, FOG_FAR = 520;
+const LABEL_MAX = 80, LABEL_DIST = 260; // labels on screen at once, nearest first
+const BUILD_MS = 8; // time per frame spent raising buildings while the city loads
+const GROW_MAX = 24; // more newcomers than this at once appear without the animation
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
 
@@ -13,36 +17,49 @@ export function createCity(container, labelsEl, { onSelect }) {
   const r = new THREE.WebGLRenderer({ antialias: true });
   r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+  r.shadowMap.autoUpdate = false; // redrawn only when the sun's area or the buildings change
   const cv = r.domElement; cv.tabIndex = 0;
   cv.setAttribute('aria-label', 'RepoVille city in 3D. WASD to move, Q and E to turn.');
   container.appendChild(cv);
 
-  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(42, 1, 0.5, 1200);
+  // Past the fog everything has the background colour, so the camera doesn't look further.
+  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(42, 1, 0.5, FOG_FAR + 5);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x9a958c, 1.9); sc.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e6, 2.2); sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -130, right: 130, top: 130, bottom: -130, far: 420 });
   sc.add(sun, sun.target);
 
   const M = (c, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.92, metalness: 0 }, o));
-  const mat = {
-    conc: M('#bdb8ae'), conc2: M('#cac5bc'), glass: M('#2b3238', { roughness: 0.25, metalness: 0.35 }),
-    lit: M('#2b3238', { roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
-    ground: M('#b9b4aa'), walk: M('#cfcac1'), street: M('#7a756c'), lawn: M('#7f8d72'), tree: M('#4b5a45'), trunk: M('#5a4a3a'), frame: M('#1f2224'),
+  // Few real materials, shared by the whole city. Everything that only differs in colour uses
+  // the same material and carries its colour in the vertices.
+  const VC = { vertexColors: true };
+  const shared = {
+    wall: M('#ffffff', VC), wall2: M('#ffffff', VC), solid: M('#ffffff', VC),
+    glass: M('#ffffff', { ...VC, roughness: 0.25, metalness: 0.35 }),
+    lit: M('#ffffff', { ...VC, roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
     beacon: M('#e2531f', { emissive: new THREE.Color('#e2531f'), emissiveIntensity: 0.6 }),
+    ground: M('#b9b4aa'), walk: M('#cfcac1'), street: M('#7a756c'),
     free: new THREE.MeshBasicMaterial({ color: '#858076', transparent: true, opacity: 0.22 }),
+  };
+  // A paint is what a part is made of: a shared material, plus a colour when it is per vertex.
+  const paint = (m, c) => ({ m, c: c ? new THREE.Color(c) : null });
+  const mat = {
+    walk: paint(shared.walk), beacon: paint(shared.beacon),
+    lawn: paint(shared.solid, '#7f8d72'), tree: paint(shared.solid, '#4b5a45'), trunk: paint(shared.solid, '#5a4a3a'), frame: paint(shared.solid, '#1f2224'),
   };
   const cob = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#2b3238'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#d9d5ce'; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) g.fillRect(i * 16 + 3, j * 16 + 3, 10, 10); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(5, 2.2); return t; })();
 
-  const B = (w, h, d, m, x, y, z, p) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = o.receiveShadow = true; p.add(o); return o; };
-  const band = (g, w, d, y, h, lit) => B(w - 0.3, h, d - 0.3, lit ? mat.lit : mat.glass, 0, y, 0, g);
-  const tree = (g, x, z, s = 1) => { B(0.25, 1.4 * s, 0.25, mat.trunk, x, 0, z, g); const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1 * s, 0), mat.tree); c.position.set(x, 2.2 * s, z); c.castShadow = true; g.add(c); };
+  // Parts are plain meshes used as scaffolding: bake() turns them into vertices.
+  const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), UNIT_CYL = new THREE.CylinderGeometry(0.5, 0.5, 1, 18).toNonIndexed(), LEAVES = new THREE.IcosahedronGeometry(1, 0);
+  const B = (w, h, d, m, x, y, z, p) => { const o = new THREE.Mesh(UNIT_BOX, m); o.scale.set(w, h, d); o.position.set(x, y + h / 2, z); p.add(o); return o; };
+  const tree = (g, x, z, s = 1) => { B(0.25, 1.4 * s, 0.25, mat.trunk, x, 0, z, g); const c = new THREE.Mesh(LEAVES, mat.tree); c.scale.setScalar(1.1 * s); c.position.set(x, 2.2 * s, z); g.add(c); };
   const gate = (g, x, z, w) => { for (let i = 0; i <= w / 0.35; i++) B(0.06, 1.5, 0.06, mat.frame, x - w / 2 + i * 0.35, 0, z, g); B(w, 0.08, 0.08, mat.frame, x, 1.45, z, g); };
   const wall = (g, w, d) => { B(w, 1.1, 0.25, P.conc, 0, 0, d / 2, g); B(0.25, 1.1, d, P.conc, -w / 2, 0, 0, g); B(0.25, 1.1, d, P.conc, w / 2, 0, 0, g); B(w, 1.1, 0.25, P.conc, 0, 0, -d / 2, g); };
 
   // Buildings are generated from form(repo): the type sets the architecture, the repo's
   // numbers set its size, and a hash of its name picks the variants. Each building is then
-  // merged into one mesh per material, so a city of hundreds stays light for the GPU.
-  mat.cob = new THREE.MeshStandardMaterial({ map: cob, roughness: 0.9 });
+  // baked to vertices and merged with its neighbours, so a city of thousands stays light.
+  shared.cob = new THREE.MeshStandardMaterial({ map: cob, roughness: 0.9 }); mat.cob = paint(shared.cob);
   // Wall tones and glass tints from the Concreto palette. form() picks one of each per repo
   // (by language when it can). P is the palette of the building being built.
   const TONES = { concrete: ['#bdb8ae', '#cac5bc'], light: ['#dcd8d0', '#e9e6e0'], dark: ['#8f8b84', '#a29d95'], sand: ['#cbb99d', '#d8cab2'], terracotta: ['#b88b74', '#c8a08b'], steel: ['#9aa1a6', '#b2b7bb'] };
@@ -52,11 +69,11 @@ export function createCity(container, labelsEl, { onSelect }) {
     const key = f.tone + '|' + f.glass;
     if (!palettes.has(key)) {
       const [a, b2] = TONES[f.tone] || TONES.concrete, g = GLASS[f.glass] || GLASS.graphite;
-      palettes.set(key, { conc: M(a), conc2: M(b2), glass: M(g, { roughness: 0.25, metalness: 0.35 }), lit: M(g, { roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: mat.lit.emissiveIntensity }), base: [a, b2] });
+      palettes.set(key, { conc: paint(shared.wall, a), conc2: paint(shared.wall2, b2), glass: paint(shared.glass, g), lit: paint(shared.lit, g) });
     }
     return palettes.get(key);
   };
-  let P = mat;
+  let P = null;
   const fin = (g, x, z, h, y = 0) => B(0.14, h, 0.6, P.conc, x, y, z, g);
 
   function roof(g, w, d, y, kind, rnd, x = 0, z = 0) {
@@ -152,7 +169,7 @@ export function createCity(container, labelsEl, { onSelect }) {
         return [[w, w, 0, 0, 0, false]];
       };
       const box = (w, h, d, m, x, y, z, rot, round) => {
-        if (round) { const c = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 18), m); c.position.set(x, y + h / 2, z); body.add(c); return c; }
+        if (round) { const c = new THREE.Mesh(UNIT_CYL, m); c.scale.set(w, h, w); c.position.set(x, y + h / 2, z); body.add(c); return c; }
         const o = B(w, h, d, m, x, y, z, body); o.rotation.y = rot; return o;
       };
       let y = 3, last = plan(0);
@@ -195,26 +212,67 @@ export function createCity(container, labelsEl, { onSelect }) {
     }
 
     body.rotation.y = f.turn * Math.PI / 2;
-    merge(g);
-    g.userData.top = top; return g;
+    return { top, ...bake(g, lotPos(b.lot)) };
   }
 
-  // Collapse a building into one mesh per material: hundreds of boxes become a handful of draws.
-  function merge(g) {
+  // Turn scaffolding into vertices in world coordinates: one part per shared material, and the
+  // box around them all. Colours are 16-bit because the dark tones need it.
+  const _n = new THREE.Vector3(), _nm = new THREE.Matrix3();
+  function bake(g, at) {
     g.updateMatrixWorld(true);
-    const buckets = new Map();
-    g.traverse((o) => { if (!o.isMesh) return; const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); geo.deleteAttribute('uv'); if (o.material.map) return; (buckets.get(o.material) || buckets.set(o.material, []).get(o.material)).push(geo); });
-    const keep = []; g.traverse((o) => { if (o.isMesh && o.material.map) keep.push(o); });
-    keep.forEach((o) => { o.updateMatrixWorld(true); o.matrix.copy(o.matrixWorld); o.matrixAutoUpdate = false; });
-    g.clear(); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0);
-    for (const [m, list] of buckets) { const mesh = new THREE.Mesh(mergeGeometries(list), m); mesh.castShadow = mesh.receiveShadow = true; g.add(mesh); }
-    keep.forEach((o) => g.add(o));
+    const groups = new Map(), parts = new Map(), box = new THREE.Box3();
+    g.traverse((o) => { if (o.isMesh) { if (o.geometry.index) o.geometry = o.geometry.toNonIndexed(); const l = groups.get(o.material.m); if (l) l.push(o); else groups.set(o.material.m, [o]); } });
+    for (const [m, list] of groups) {
+      const count = list.reduce((a, o) => a + o.geometry.attributes.position.count, 0);
+      const part = { position: new Float32Array(count * 3), normal: new Int8Array(count * 4) };
+      if (m.vertexColors) part.color = new Uint16Array(count * 4);
+      if (m.map) part.uv = new Float32Array(count * 2);
+      let i = 0;
+      for (const o of list) {
+        const src = o.geometry.attributes, p = src.position.array, n = src.normal.array, e = o.matrixWorld.elements, c = o.material.c;
+        _nm.getNormalMatrix(o.matrixWorld);
+        if (part.uv) part.uv.set(src.uv.array, i * 2);
+        for (let k = 0; k < src.position.count; k++, i++) {
+          const x = p[k * 3], y = p[k * 3 + 1], z = p[k * 3 + 2];
+          part.position[i * 3] = e[0] * x + e[4] * y + e[8] * z + e[12] + at.x;
+          part.position[i * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13] + at.y;
+          part.position[i * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14] + at.z;
+          _n.set(n[k * 3], n[k * 3 + 1], n[k * 3 + 2]).applyMatrix3(_nm).normalize();
+          part.normal[i * 4] = Math.round(_n.x * 127); part.normal[i * 4 + 1] = Math.round(_n.y * 127); part.normal[i * 4 + 2] = Math.round(_n.z * 127);
+          if (c) { part.color[i * 4] = Math.round(c.r * 65535); part.color[i * 4 + 1] = Math.round(c.g * 65535); part.color[i * 4 + 2] = Math.round(c.b * 65535); part.color[i * 4 + 3] = 65535; }
+        }
+      }
+      for (let k = 0; k < part.position.length; k += 3) box.expandByPoint(_n.set(part.position[k], part.position[k + 1], part.position[k + 2]));
+      parts.set(m, part);
+    }
+    return { parts, box };
   }
+
+  // One mesh per material out of many buildings' parts. Each building's arrays become views
+  // into the merged ones, so the city is kept in memory once.
+  const SIZES = { position: 3, normal: 4, color: 4, uv: 2 };
+  function assemble(buildings, into) {
+    const groups = new Map();
+    for (const b of buildings) for (const [m, part] of b.parts) { const l = groups.get(m); if (l) l.push(part); else groups.set(m, [part]); }
+    for (const [m, list] of groups) {
+      const geo = new THREE.BufferGeometry();
+      for (const k of Object.keys(list[0])) {
+        const all = new list[0][k].constructor(list.reduce((a, p) => a + p[k].length, 0)); let i = 0;
+        for (const p of list) { all.set(p[k], i); p[k] = all.subarray(i, i += p[k].length); }
+        geo.setAttribute(k, new THREE.BufferAttribute(all, SIZES[k], k === 'normal' || k === 'color'));
+      }
+      const mesh = new THREE.Mesh(geo, m); mesh.castShadow = mesh.receiveShadow = !m.map; mesh.matrixAutoUpdate = false; into.add(mesh);
+    }
+  }
+  const empty = (g) => { g.children.forEach((o) => o.geometry.dispose()); g.clear(); };
 
   // ---------- grid ----------
+  // Nothing moves on its own, so a frame is drawn only when something changed.
+  let redraw = true, labelsDue = true, labelsAt = 0;
+  const changed = () => { redraw = true; r.shadowMap.needsUpdate = true; labelsDue = true; };
   const world = new THREE.Group(); sc.add(world);
   const streets = new THREE.Group(); world.add(streets);
-  const gr = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), mat.ground); gr.rotation.x = -Math.PI / 2; gr.receiveShadow = true; world.add(gr);
+  const gr = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), shared.ground); gr.rotation.x = -Math.PI / 2; gr.receiveShadow = true; world.add(gr);
   // Lots fill a square spiral from the centre; streets run between every lot.
   const lotPos = (i) => { const [x, z] = spiral(i); return new THREE.Vector3(x * PITCH, 0, z * PITCH); };
   let ring = -1;
@@ -222,11 +280,13 @@ export function createCity(container, labelsEl, { onSelect }) {
   function layout(n) {
     const want = Math.max(1, ringOf(Math.max(0, n - 1)));
     if (want === ring) return; ring = want;
-    streets.clear();
+    empty(streets);
+    const roads = new THREE.Group(), trees = new THREE.Group(), road = paint(shared.street);
     const half = (ring + 0.5) * PITCH, len = 2 * half + 40;
-    const plane = (w, h, x, z, y) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat.street); s.rotation.x = -Math.PI / 2; s.position.set(x, y, z); s.receiveShadow = true; streets.add(s); };
+    const plane = (w, h, x, z, y) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), road); s.rotation.x = -Math.PI / 2; s.position.set(x, y, z); roads.add(s); };
     for (let i = -ring; i <= ring + 1; i++) { const c = (i - 0.5) * PITCH; plane(PITCH - LOT, len, c, 0, 0.02); plane(len, PITCH - LOT, 0, c, 0.025); }
-    for (let k = 0; k < (2 * ring + 1) * 10; k++) { const rr = RAND('t' + k), along = (rr() * 2 - 1) * half, line = (Math.floor(rr() * (2 * ring + 2)) - ring - 0.5) * PITCH + (rr() > 0.5 ? 2.2 : -2.2); if (rr() > 0.5) tree(streets, line, along, 0.8); else tree(streets, along, line, 0.8); }
+    for (let k = 0; k < (2 * ring + 1) * 10; k++) { const rr = RAND('t' + k), along = (rr() * 2 - 1) * half, line = (Math.floor(rr() * (2 * ring + 2)) - ring - 0.5) * PITCH + (rr() > 0.5 ? 2.2 : -2.2); if (rr() > 0.5) tree(trees, line, along, 0.8); else tree(trees, along, line, 0.8); }
+    const o = new THREE.Vector3(); assemble([bake(roads, o), bake(trees, o)], streets);
     bounds.set(half + 20, half + 20);
   }
 
@@ -234,33 +294,57 @@ export function createCity(container, labelsEl, { onSelect }) {
   const mkLabel = (text, cls) => { const d = document.createElement('button'); d.type = 'button'; d.className = 'lb ' + (cls || ''); d.textContent = text; labelsEl.appendChild(d); return d; };
 
   const lots = new Map(); // name -> lot
-  const freeLots = [];
-  const clickables = [];
+  const freeLots = [], freeGeo = new THREE.PlaneGeometry(LOT, LOT);
+  let maxLot = -1;
   function refreshFree() {
     freeLots.forEach((f) => { world.remove(f.mesh); f.lab.remove(); }); freeLots.length = 0;
-    const used = new Set([...lots.values()].map((l) => l.lot));
-    let next = used.size ? Math.max(...used) + 1 : 0;
+    let next = maxLot + 1;
     for (let k = 0; k < FREE_LOTS; k++, next++) {
-      const p = lotPos(next), m = new THREE.Mesh(new THREE.PlaneGeometry(LOT, LOT), mat.free);
+      const p = lotPos(next), m = new THREE.Mesh(freeGeo, shared.free);
       m.rotation.x = -Math.PI / 2; m.position.set(p.x, 0.05, p.z); world.add(m);
       const lab = mkLabel('+ free lot', 'free'); lab.tabIndex = -1; lab.onclick = () => onSelect(null, 'free');
       freeLots.push({ mesh: m, lab, p, top: 0.5 });
     }
-    layout(next);
+    layout(next); changed();
   }
 
-  function add(b, grow) {
+  // Buildings live in chunks of CHUNK x CHUNK lots. A chunk is drawn as a few meshes and
+  // rebuilt only when a building joins it.
+  const chunks = new Map(), queue = [], growing = new Set();
+  function register(b) {
+    const p = lotPos(b.lot), cx = Math.round(p.x / PITCH / CHUNK), cz = Math.round(p.z / PITCH / CHUNK), key = cx + ',' + cz;
+    if (!chunks.has(key)) { const g = new THREE.Group(); world.add(g); chunks.set(key, { g, lots: [], queued: false, far: Math.hypot(cx, cz) }); }
+    const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, parts: null, box: null, top: 4 };
+    lots.set(b.name, l); maxLot = Math.max(maxLot, b.lot); return l;
+  }
+  const raise = (l) => { if (!l.parts) Object.assign(l, build(l)); return l; };
+  function join(l) { l.chunk.lots.push(l); if (!l.chunk.queued) { l.chunk.queued = true; queue.push(l.chunk); } }
+  // Raise queued buildings a little per frame, nearest to the centre first, so a big city
+  // appears from the middle out instead of freezing the page.
+  function work() {
+    const end = performance.now() + BUILD_MS;
+    while (queue.length) {
+      const c = queue[0];
+      for (const l of c.lots) { if (l.parts) continue; if (performance.now() > end) return; raise(l); }
+      empty(c.g); assemble(c.lots, c.g); c.lots.forEach((l) => { l.placed = true; if (l.solo) { empty(l.solo); world.remove(l.solo); l.solo = null; } });
+      c.queued = false; queue.shift(); changed();
+      if (performance.now() > end) return;
+    }
+  }
+
+  function add(b) {
     if (lots.has(b.name)) return;
-    const p = lotPos(b.lot), g = build(b); g.position.copy(p); world.add(g);
-    g.traverse((o) => { if (o.isMesh) o.userData.name = b.name; });
-    const lab = mkLabel(b.displayName || b.name); lab.onclick = () => select(b.name, true);
-    lots.set(b.name, { ...b, g, p, top: g.userData.top, lab, grow: grow && !still ? 0 : null });
-    if (grow && !still) g.scale.y = 0.01;
-    clickables.push(g); refreshFree();
+    const l = register(b);
+    if (still || growing.size >= GROW_MAX) join(l);
+    else { raise(l); l.grow = 0; l.scale = 0.01; l.placed = true; l.solo = new THREE.Group(); l.solo.scale.y = l.scale; assemble([l], l.solo); world.add(l.solo); growing.add(l); }
+    refreshFree();
   }
   let framed = false;
-  function setRepos(list) { list.forEach((b) => add(b, false)); refreshFree();
-    if (!framed && lots.size) { framed = true; const n = Math.max(...[...lots.values()].map((l) => l.lot)) + 1 + FREE_LOTS, r = ringOf(n - 1); target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + r * 45); } }
+  function setRepos(list) {
+    const fresh = list.filter((b) => !lots.has(b.name)); fresh.forEach((b) => join(register(b)));
+    queue.sort((a, b) => a.far - b.far);
+    if (fresh.length || !freeLots.length) refreshFree();
+    if (!framed && lots.size) { framed = true; const r = ringOf(maxLot + FREE_LOTS); target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + r * 45); } }
 
   // ---------- camera ----------
   const target = new THREE.Vector3(0, 0, 0); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
@@ -286,26 +370,63 @@ export function createCity(container, labelsEl, { onSelect }) {
   const ku = (e) => { keys[e.key.toLowerCase()] = 0; };
   addEventListener('keydown', kd); addEventListener('keyup', ku);
   const ray = new THREE.Raycaster(), mv = new THREE.Vector2();
-  function pick(e) { const rc = cv.getBoundingClientRect(); mv.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(mv, cam); const h = ray.intersectObjects(clickables, true)[0]; select(h ? h.object.userData.name : null, true); }
+  // Box first, then the triangles of the buildings whose box was hit, nearest box first.
+  const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _hit = new THREE.Vector3();
+  function pick(e) {
+    const rc = cv.getBoundingClientRect(); mv.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(mv, cam);
+    const o = ray.ray.origin, boxes = [];
+    for (const l of lots.values()) if (l.placed && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
+    boxes.sort((a, b) => a[0] - b[0]);
+    let best = FOG_FAR, name = null;
+    for (const [d, l] of boxes) {
+      if (d > best) break;
+      for (const { position: q } of l.parts.values()) for (let i = 0; i < q.length; i += 9) {
+        if (!ray.ray.intersectTriangle(_a.fromArray(q, i), _b.fromArray(q, i + 3), _c.fromArray(q, i + 6), true, _hit)) continue;
+        const t = _hit.distanceTo(o); if (t < best) { best = t; name = l.name; }
+      }
+    }
+    select(name, true);
+  }
   function flyTo(L) { const d = Math.max(52, L.top * 2.6), to = new THREE.Vector3(L.p.x, Math.min(L.top * 0.45, 14), L.p.z); if (innerWidth > 720) to.addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), d * 0.22); if (still) { target.copy(to); dist = distGoal = d; return; } fly = { from: target.clone(), to, d0: dist, d1: d, t: 0 }; }
   let sel = null;
-  function select(name, doFly) { lots.forEach((l) => l.lab.classList.remove('sel')); sel = name && lots.get(name) || null; if (sel) { sel.lab.classList.add('sel'); if (doFly) flyTo(sel); } onSelect(sel ? sel.name : null); }
+  function select(name, doFly) { sel = name && lots.get(name) || null; if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
 
   function setNight(night) {
-    const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, 180, 520);
+    const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
-    mat.lit.emissiveIntensity = night ? 1.3 : 0;
-    for (const p of palettes.values()) { p.lit.emissiveIntensity = mat.lit.emissiveIntensity; p.conc.color.set(p.base[0]).multiplyScalar(night ? 0.55 : 1); p.conc2.color.set(p.base[1]).multiplyScalar(night ? 0.5 : 1); }
-    mat.conc.color.set(night ? '#6b6862' : '#bdb8ae'); mat.conc2.color.set(night ? '#5e5b56' : '#cac5bc');
-    mat.ground.color.set(night ? '#2a2d30' : '#b9b4aa'); mat.street.color.set(night ? '#1d2023' : '#7a756c'); mat.walk.color.set(night ? '#383b3e' : '#cfcac1');
+    shared.lit.emissiveIntensity = night ? 1.3 : 0;
+    shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1);
+    shared.ground.color.set(night ? '#2a2d30' : '#b9b4aa'); shared.street.color.set(night ? '#1d2023' : '#7a756c'); shared.walk.color.set(night ? '#383b3e' : '#cfcac1');
+    redraw = true;
   }
   setNight(false);
 
   // ---------- loop ----------
-  const resize = () => { const w = container.clientWidth, h = container.clientHeight; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  let W = 1, Hh = 1;
+  const resize = () => { const w = W = container.clientWidth, h = Hh = container.clientHeight; redraw = labelsDue = true; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
   const ro = new ResizeObserver(resize); ro.observe(container); resize();
-  const v = new THREE.Vector3(); let last = performance.now(), raf = 0;
-  const place = (lab, p, top, scaleY) => { v.set(p.x, top * scaleY + 2.2, p.z).project(cam); const d = cam.position.distanceTo(p), vis = v.z < 1 && d < 260; lab.style.display = vis ? '' : 'none'; if (vis) { lab.style.transform = `translate(${(v.x + 1) / 2 * container.clientWidth}px,${(1 - v.y) / 2 * container.clientHeight}px) translate(-50%,-100%)`; lab.style.opacity = String(Math.max(0.2, Math.min(1, (260 - d) / 90))); } };
+  const v = new THREE.Vector3(); let last = performance.now(), raf = 0, view = '', shadowAt = '';
+  const project = (l) => { v.set(l.p.x, l.top * (l.scale ?? 1) + 2.2, l.p.z).project(cam); return v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1; };
+  const place = (lab, l) => {
+    const d = cam.position.distanceTo(l.p), vis = project(l) && d < LABEL_DIST; lab.style.display = vis ? '' : 'none';
+    if (vis) { lab.style.transform = `translate(${(v.x + 1) / 2 * W}px,${(1 - v.y) / 2 * Hh}px) translate(-50%,-100%)`; lab.style.opacity = String(Math.max(0.2, Math.min(1, (LABEL_DIST - d) / 90))); }
+  };
+  // The nearest buildings in view get a label. A building keeps its button while it stays
+  // chosen; the buttons of those that leave are reused.
+  const labels = new Map(), spare = [];
+  function chooseLabels() {
+    const near = [];
+    for (const l of lots.values()) { if (!l.placed) continue; const d = cam.position.distanceToSquared(l.p); if (d < LABEL_DIST * LABEL_DIST && project(l)) near.push([l === sel ? -1 : d, l]); }
+    near.sort((a, b) => a[0] - b[0]); near.length = Math.min(near.length, LABEL_MAX);
+    const keep = new Set(near.map((n) => n[1]));
+    for (const [l, lab] of labels) if (!keep.has(l)) { labels.delete(l); lab.style.display = 'none'; lab.classList.remove('sel'); spare.push(lab); }
+    let z = keep.size; // where labels overlap, the nearest is on top
+    for (const l of keep) {
+      let lab = labels.get(l);
+      if (!lab) { lab = spare.pop() || mkLabel(''); lab.textContent = l.displayName || l.name; lab.onclick = () => select(l.name, true); labels.set(l, lab); }
+      lab.classList.toggle('sel', l === sel); lab.style.zIndex = String(z--);
+    }
+  }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const sp = dist * 0.9 * dt;
@@ -314,10 +435,23 @@ export function createCity(container, labelsEl, { onSelect }) {
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
     if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
     else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
-    camUpdate(); sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
-    lots.forEach((l) => { if (l.grow != null) { l.grow = Math.min(1, l.grow + dt * 0.45); l.g.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); if (l.grow >= 1) l.grow = null; } place(l.lab, l.p, l.top, l.g.scale.y); });
-    freeLots.forEach((f) => place(f.lab, f.p, f.top, 1));
-    r.render(sc, cam); raf = requestAnimationFrame(loop);
+    if (queue.length) work();
+    for (const l of growing) {
+      l.grow = Math.min(1, l.grow + dt * 0.45); l.scale = l.solo.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); redraw = r.shadowMap.needsUpdate = true;
+      if (l.grow >= 1) { growing.delete(l); join(l); } // its own meshes go when the chunk is rebuilt
+    }
+    const seen = [target.x, target.y, target.z, yaw, pitch, dist].join();
+    if (seen !== view) { view = seen; redraw = labelsDue = true; }
+    if (redraw) {
+      camUpdate(); cam.updateMatrixWorld(); sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
+      const at = target.toArray().join(); if (at !== shadowAt) { shadowAt = at; r.shadowMap.needsUpdate = true; }
+    }
+    // While the camera moves, choose labels a few times a second and once more when it stops.
+    const choose = labelsDue && (!redraw || now - labelsAt > 150);
+    if (choose) { chooseLabels(); labelsAt = now; labelsDue = false; }
+    if (choose || redraw) labels.forEach((lab, l) => place(lab, l));
+    if (redraw) { freeLots.forEach((f) => place(f.lab, f)); r.render(sc, cam); redraw = false; }
+    raf = requestAnimationFrame(loop);
   }
   raf = requestAnimationFrame(loop);
 
