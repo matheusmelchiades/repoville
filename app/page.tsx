@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCity } from '@/components/cityEngine';
 import { TYPES, KIND_TEXT, parseRepo } from '@/lib/classify.mjs';
 import { searchRepos, warmSearch } from '@/lib/search.mjs';
-import { watchRepos } from '@/lib/live';
+import { fetchText, watchRepos } from '@/lib/live';
 import type { Building } from '@/lib/store';
 
 type City = ReturnType<typeof createCity>;
@@ -15,7 +15,10 @@ export default function Home() {
   const city = useRef<City | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const known = useRef<Set<string> | null>(null);
-  const [repos, setRepos] = useState<Building[]>([]);
+  const [list, setList] = useState<Building[]>([]);
+  const [version, setVersion] = useState(0);
+  const [text, setText] = useState<Awaited<ReturnType<typeof fetchText>> | null>(null);
+  const textFor = useRef(0); // city version whose text was last asked for
   const [loaded, setLoaded] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -53,15 +56,16 @@ export default function Home() {
     }
     city.current = c;
 
-    const stop = watchRepos((list) => {
+    const stop = watchRepos((list, v) => {
       const prev = known.current;
       const fresh = prev ? list.filter((r) => !prev.has(r.name)) : [];
       known.current = new Set(list.map((r) => r.name));
       // Existing buildings appear at once; ones added while you watch rise from the ground.
-      const old = list.filter((r) => !fresh.includes(r));
+      const old = prev ? list.filter((r) => prev.has(r.name)) : list;
       c?.setRepos(old);
       fresh.forEach((r) => c?.add(r));
-      setRepos(list);
+      setList(list);
+      setVersion(v);
       setLoaded(true);
       if (fresh.length === 1) say(`${fresh[0].displayName} just joined the city.`);
       else if (fresh.length > 1) say(`${fresh.length} new repos just joined the city.`);
@@ -79,7 +83,17 @@ export default function Home() {
 
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
 
+  // The city arrives without descriptions. Get them the first time someone searches or opens
+  // a building, and again only if buildings without text joined since.
+  const repos = useMemo(() => (text ? list.map((r) => (r.reasons.length ? r : { ...r, ...text.get(r.name) })) : list), [list, text]);
+  const wantsText = open || sel !== null;
+  useEffect(() => {
+    if (!wantsText || !version || textFor.current === version || !repos.some((r) => !r.reasons.length)) return;
+    textFor.current = version;
+    fetchText(version).then(setText).catch(() => { textFor.current = 0; });
+  }, [wantsText, version, repos]);
   useEffect(() => warmSearch(repos), [repos]);
+
   const parsed = parseRepo(q);
   const options: Option[] = useMemo(() => {
     const hits = searchRepos(q, repos, 7).map((repo) => ({ type: 'repo' as const, repo }));
@@ -101,7 +115,7 @@ export default function Home() {
       if (!known.current?.has(b.name)) {
         known.current?.add(b.name);
         city.current?.add(b);
-        setRepos((rs) => (rs.some((r) => r.name === b.name) ? rs : [...rs, b]));
+        setList((rs) => (rs.some((r) => r.name === b.name) ? rs : [...rs, b]));
       }
       say(data.existed ? `${b.displayName} is already in the city. Taking you there.` : `${b.displayName} became a ${TYPES[b.kind].toLowerCase()} on lot ${b.lot + 1}.`);
       go(b.name);
