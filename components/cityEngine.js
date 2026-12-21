@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { LOT, lotAt, piecesFor, piecesUpTo } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
+import { createSecurityLayer } from './securityLayer.js';
 
 const FREE_LOTS = 3;
 const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
@@ -15,6 +16,7 @@ const BUILD_MS = 5; // time per frame spent raising buildings
 // and dropped a little further out, so going back and forth doesn't rebuild the same streets.
 // Stand-ins reach further: at the corners of a wide view the fog starts later.
 const DETAIL_IN = FOG_FAR, DETAIL_OUT = FOG_FAR + 100, STAND_IN = FOG_FAR * 1.35, STAND_OUT = FOG_FAR * 1.5;
+const SAMPLE_GAP = 12; // lots between the city's last building and a sample one
 const GROW_MAX = 24; // more newcomers than this at once appear without the animation
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
@@ -89,7 +91,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     }
     return palettes.get(key);
   };
-  let P = null;
+  let P = null, lights = null; // lights: true or false when all windows are on or off, whatever the variant says
   const fin = (g, x, z, h, y = 0) => B(0.14, h, 0.6, P.conc, x, y, z, g);
 
   function roof(g, w, d, y, kind, rnd, x = 0, z = 0) {
@@ -103,7 +105,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
 
   // One floor of facade: glass, optionally lit at night, dressed by the variant.
   function floor(g, f, w, d, y, h, rnd, x = 0, z = 0) {
-    const gl = rnd() > 0.45 ? P.lit : P.glass;
+    const on = rnd() > 0.45, gl = (lights ?? on) ? P.lit : P.glass;
     if (f.rhythm === 'punched') { B(w - 0.25, h, d - 0.25, P.conc, x, y, z, g); B(w * 0.72, h * 0.6, d - 0.1, gl, x, y + h * 0.2, z, g); }
     else B(w - 0.3, h, d - 0.3, gl, x, y, z, g);
     if (f.facade === 'balcony') { B(w * 0.7, 0.18, 1, P.conc, x, y, z + d / 2 + 0.3, g); B(w * 0.7, 0.9, 0.05, mat.frame, x, y + 0.18, z + d / 2 + 0.78, g); }
@@ -114,7 +116,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
 
   function build(b) {
     const f = form(b), g = new THREE.Group(), body = new THREE.Group(), rnd = RAND(b.name); let top = 4;
-    P = paletteFor(f);
+    P = paletteFor(f); lights = b.lights ?? null;
     B(LOT, 0.2, LOT, mat.walk, 0, 0, 0, g);
     g.add(body);
     const H = 3; // storey height
@@ -371,7 +373,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     const p = lotPos(b.lot), cx = Math.round(p.x / CHUNK), cz = Math.round(p.z / CHUNK), key = cx + ',' + cz;
     if (!chunks.has(key)) { const g = new THREE.Group(), stand = new THREE.Group(); world.add(g, stand); chunks.set(key, { g, stand, lots: [], stale: true, x: cx * CHUNK, z: cz * CHUNK }); }
     const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, placed: false, parts: null, box: null, top: 4 };
-    lots.set(b.name, l); maxLot = Math.max(maxLot, b.lot); return l;
+    lots.set(b.name, l); if (!b.sample) maxLot = Math.max(maxLot, b.lot); return l;
   }
   const raise = (l) => { if (!l.parts) Object.assign(l, build(l)); return l; };
   // stale: the chunk's meshes don't show all of its buildings
@@ -427,6 +429,27 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     if (still || growing.size >= GROW_MAX) join(l);
     else { raise(l); l.grow = 0; l.scale = 0.01; l.placed = true; l.solo = new THREE.Group(); l.solo.scale.y = l.scale; assemble([l], l.solo); world.add(l.solo); growing.add(l); }
     refreshFree();
+  }
+  // A building that is only in this tab: a few lots past the edge, so nobody's repo gets its place.
+  function addSample(b) {
+    if (lots.has(b.name)) return;
+    const lot = maxLot + SAMPLE_GAP; layout(lot + 1); join(register({ ...b, lot, sample: true })); changed();
+  }
+  function remove(name) {
+    const l = lots.get(name); if (!l) return;
+    if (guarded === l) security(name, null); if (sel === l) select(null); if (hover === l) point(null);
+    lots.delete(name); l.chunk.lots = l.chunk.lots.filter((o) => o !== l); l.chunk.stale = true; clearStand(l.chunk); streamDue = true; changed();
+  }
+  // Windows all on, all off, or as the building came (null).
+  function light(l, on) { if ((l.lights ?? null) === on) return; l.lights = on; l.parts = null; l.chunk.stale = true; streamDue = true; }
+  // The owner's view of one building (see securityLayer), or null to go back to the public one.
+  let guarded = null;
+  const guard = createSecurityLayer(still); world.add(guard.group);
+  function security(name, view) {
+    const l = lots.get(name); if (!l) return;
+    guarded = view ? l : null; light(l, view ? view.lights : null);
+    guard.group.position.copy(l.p); guard.group.rotation.y = lotAt(l.lot).angle;
+    guard.set(view && { ...view, top: volume(l).h }); mark(selMark, view ? null : sel); changed();
   }
   let framed = false;
   function setRepos(list) {
@@ -523,13 +546,15 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   // Bring a building whole into the part of the screen nothing covers, seen from the side where the
   // neighbours hide it least. Turns no more than it has to.
   function flyTo(L) {
-    const b = volume(L), R = Math.hypot(b.w, b.d) / 2, to = new THREE.Vector3(b.x, L.top / 2, b.z), t = Math.tan(cam.fov * Math.PI / 360);
+    // The game happens at the gate, so a sample building is seen from the street, with its whole lot.
+    const b = volume(L), front = L.sample ? b.angle + 0.5 : null, R = L.sample ? LOT * 0.72 : Math.hypot(b.w, b.d) / 2, to = new THREE.Vector3(b.x, L.top / 2, b.z), t = Math.tan(cam.fov * Math.PI / 360);
     const high = t * Math.max(0.2, (Hh - clear.top - clear.bottom) / Hh) * 0.86, wide = t * W / Hh * Math.max(0.2, (W - clear.left - clear.right) / W) * 0.8;
     const far = (p) => zoomTo(Math.max(34, (L.top / 2 * Math.cos(p) + R * Math.sin(p)) / high + L.top / 2 * Math.sin(p), R / wide + R));
     const solids = [...lots.values()].filter((l) => l !== L && l.p.distanceTo(L.p) < MAX_D); solids.forEach(volume);
+    if (L.sample) { to.x = L.p.x + b.s * 4; to.z = L.p.z + b.c * 4; to.y = L.top * 0.35; }
     let best = Infinity, view = { yaw, pitch, d: 0 };
     for (const p of [Math.min(0.75, Math.max(0.4, pitch)), 0.6, 0.85, 1.05]) for (let k = -12; k < 12; k++) {
-      const y = yaw + k * Math.PI / 12, d = far(p), side = R * 0.6; let cost = Math.abs(k) * 0.12 + Math.abs(p - 0.6);
+      const y = yaw + k * Math.PI / 12, d = far(p), side = R * 0.6; let cost = (front === null ? Math.abs(k) * 0.12 : Math.abs(Math.atan2(Math.sin(y - front), Math.cos(y - front))) * 4) + Math.abs(p - 0.6);
       cam.position.set(to.x + d * Math.cos(p) * Math.sin(y), to.y + d * Math.sin(p), to.z + d * Math.cos(p) * Math.cos(y));
       for (const h of [0.1, 0.35, 0.6, 0.9]) for (const q of [-side, side]) if (hidden(to.x + q * Math.cos(y), L.top * h, to.z - q * Math.sin(y), L, solids)) cost += 1;
       if (cost < best) { best = cost; view = { yaw: y, pitch: p, d }; }
@@ -555,7 +580,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   };
   const hoverMark = marker(0.3), selMark = marker(0.03);
   function mark(g, l) { g.visible = !!l; if (!l) return; const v = volume(l); g.position.set(v.x, v.h / 2 + 0.1, v.z); g.rotation.y = v.angle; g.scale.set(v.w + 1.2, v.h + 0.8, v.d + 1.2); }
-  function select(name, doFly) { sel = name && lots.get(name) || null; mark(selMark, sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
+  function select(name, doFly) { sel = name && lots.get(name) || null; mark(selMark, sel === guarded ? null : sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
 
   function setNight(night) {
     const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
@@ -650,6 +675,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
       l.grow = Math.min(1, l.grow + dt * 0.45); l.scale = l.solo.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); redraw = r.shadowMap.needsUpdate = true;
       if (l.grow >= 1) { growing.delete(l); join(l); } // its own meshes go when the chunk is rebuilt
     }
+    if (guard.tick(dt)) redraw = r.shadowMap.needsUpdate = true;
     const sx = (clear.left - clear.right) / 2, sy = (clear.top - clear.bottom) / 2;
     if (shift.x !== sx || shift.y !== sy) { const k = still || Math.hypot(sx - shift.x, sy - shift.y) < 0.5 ? 1 : 1 - Math.exp(-dt * 6); shift.x += (sx - shift.x) * k; shift.y += (sy - shift.y) * k; lens(); }
     const seen = [target.x, target.y, target.z, yaw, pitch, dist, shift.x, shift.y].join();
@@ -671,7 +697,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   raf = requestAnimationFrame(loop);
 
   return {
-    setRepos, add: (b) => add(b, true), select, setNight, setClear,
-    dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
+    setRepos, add: (b) => add(b, true), addSample, remove, security, select, setNight, setClear,
+    dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); guard.dispose(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }
