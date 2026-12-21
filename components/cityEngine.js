@@ -439,20 +439,60 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   const MIN_D = 14, MAX_D = 320;
   const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
+  const zoomTo = (d) => Math.min(MAX_D, Math.max(MIN_D, d));
+  const land = () => { if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
   let drag = null, pointer = null; // pointer: where the mouse went since the last look under it
-  cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, b: e.button, moved: 0, shift: e.shiftKey }; cv.setPointerCapture(e.pointerId); });
-  cv.addEventListener('pointermove', (e) => { if (!drag) { pointer = e.pointerType === 'mouse' ? e : null; return; } const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; fly = null; if (drag.b === 2 || drag.shift) pan(-dx * dist / 700, -dy * dist / 700); else { yaw -= dx * 0.005; pitch = Math.min(1.35, Math.max(0.18, pitch + dy * 0.004)); } });
-  cv.addEventListener('pointerup', (e) => { if (drag && drag.moved < 6) pick(e); drag = null; });
+  // One finger turns, like the mouse. Two fingers hold the ground: spreading them zooms on what is
+  // between them, moving them together moves the city. A label under a finger doesn't get in the way.
+  const fingers = new Map(); let pinch = null;
+  const grip = () => { const [a, b] = [...fingers.values()], rc = cv.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - rc.left - rc.width / 2, y: (a.y + b.y) / 2 - rc.top - rc.height / 2, gap: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+  const meters = () => 2 * dist * Math.tan(cam.fov * Math.PI / 360) / cv.clientHeight; // per pixel, around the target
+  function pinchMove() {
+    const g = grip(), m0 = meters(); dist = distGoal = zoomTo(dist * pinch.gap / g.gap);
+    const m1 = meters(), slope = Math.max(0.35, Math.sin(pitch)); // the ground is seen at an angle, so up and down cover more of it
+    pan(pinch.x * m0 - g.x * m1, (pinch.y * m0 - g.y * m1) / slope); pinch = g;
+  }
+  const down = (e) => {
+    const label = e.currentTarget !== cv; if (label && e.pointerType !== 'touch') return;
+    if (e.pointerType === 'touch') {
+      if (e.isPrimary) { fingers.clear(); pinch = null; }
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size > 1) { drag = null; land(); pinch = grip(); for (const id of fingers.keys()) cv.setPointerCapture(id); return; }
+    }
+    drag = { x: e.clientX, y: e.clientY, b: e.button, moved: 0, shift: e.shiftKey, label };
+    if (!label) cv.setPointerCapture(e.pointerId); // a label keeps the finger until it moves, so it can still be tapped
+  };
+  const move = (e) => {
+    const f = fingers.get(e.pointerId); if (f) { f.x = e.clientX; f.y = e.clientY; }
+    if (pinch) { if (f) pinchMove(); return; }
+    if (!drag) { pointer = e.pointerType === 'mouse' && e.currentTarget === cv ? e : null; return; }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.label) { if (drag.moved < 6) return; drag.label = false; cv.setPointerCapture(e.pointerId); }
+    land();
+    if (drag.b === 2 || drag.shift) pan(-dx * dist / 700, -dy * dist / 700); else { yaw -= dx * 0.005; pitch = Math.min(1.35, Math.max(0.18, pitch + dy * 0.004)); }
+  };
+  const up = (e) => {
+    fingers.delete(e.pointerId);
+    if (pinch) {
+      pinch = fingers.size > 1 ? grip() : null;
+      const [f] = fingers.values(); drag = pinch || !f ? null : { x: f.x, y: f.y, b: 0, moved: Infinity }; // the finger that stays goes on turning, and is not a tap
+      return;
+    }
+    if (e.type === 'pointerup' && drag && !drag.label && drag.moved < 6) pick(e);
+    drag = null;
+  };
+  const listening = new AbortController();
+  for (const el of [cv, labelsEl]) for (const [type, fn] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up]]) el.addEventListener(type, fn, { signal: listening.signal });
   cv.addEventListener('pointerleave', () => { pointer = null; point(null); });
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   // Smooth zoom: the wheel (or trackpad pinch, which arrives as ctrl+wheel) moves a goal and
   // the camera eases toward it every frame. Delta is scaled, not just its sign, so trackpads glide.
   const wheel = (e) => {
     e.preventDefault();
-    if (fly) { distGoal = dist; fly = null; }
+    land();
     const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
     const k = Math.max(-0.5, Math.min(0.5, px * (e.ctrlKey ? 0.01 : 0.0015)));
-    distGoal = Math.min(MAX_D, Math.max(MIN_D, distGoal * Math.exp(k)));
+    distGoal = zoomTo(distGoal * Math.exp(k));
   };
   for (const el of [cv, labelsEl]) el.addEventListener('wheel', wheel, { passive: false }); // labels don't get in the way of zooming
   const keys = {};
@@ -604,6 +644,6 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
 
   return {
     setRepos, add: (b) => add(b, true), select, setNight,
-    dispose() { cancelAnimationFrame(raf); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
+    dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }
