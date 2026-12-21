@@ -7,7 +7,8 @@ const FREE_LOTS = 3;
 const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
 const PIECES = 16; // blocks, parks and plazas laid out at a time as the city grows
 const FOG_NEAR = 180, FOG_FAR = 520;
-const LABEL_MAX = 24, LABEL_DIST = 260; // labels on screen at once, and how far they reach (tall buildings, further)
+const LABEL_MAX = 6, FREE_MAX = 3, LABEL_DIST = 260; // a few landmarks named at once, and how far they reach (tall buildings, further)
+const APART = [90, 60]; // pixels of clear space around a label
 const PIN = 16; // pixels between a label and the point of the building it names
 const BUILD_MS = 5; // time per frame spent raising buildings
 // Distance from the camera to a chunk. Details are kept as far as the fog lets them be seen
@@ -535,7 +536,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   // A building keeps its button while it is labelled; the buttons of those that leave are reused.
   const labels = new Map(), spare = [], HEIGHTS = [1, 0.85, 0.7, 0.55, 0.4, 0.25];
   function chooseLabels() {
-    const near = [], solids = [], taken = avoid().map((q) => [q.left, q.top, q.right, q.bottom]), keep = new Set();
+    const near = [], solids = [], taken = avoid().map((q) => [q.left, q.top, q.right, q.bottom, 6, 4]), keep = new Set();
     for (const l of lots.values()) {
       const d = cam.position.distanceTo(l.p); if (l !== hover && l !== sel && (d > LABEL_DIST + l.top || (!l.box && !growing.has(l)))) continue;
       volume(l); solids.push(l);
@@ -545,17 +546,19 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     near.sort((a, b) => a[0] - b[0]);
     const fits = (l, y, half, force) => {
       const at = toScreen(l, y); if (!at || at.x < 0 || at.x > W || at.y > Hh || at.y - PIN < 0) return false;
-      const box = [at.x - half, at.y - PIN - 22, at.x + half, at.y];
-      if (!force && (box[0] < 0 || box[1] < 0 || box[2] > W || taken.some((q) => box[0] < q[2] + 6 && box[2] > q[0] - 6 && box[1] < q[3] + 4 && box[3] > q[1] - 4))) return false;
+      const box = [at.x - half, at.y - PIN - 22, at.x + half, at.y, ...APART];
+      if (!force && (box[0] < 0 || box[1] < 0 || box[2] > W || taken.some((q) => box[0] < q[2] + q[4] && box[2] > q[0] - q[4] && box[1] < q[3] + q[5] && box[3] > q[1] - q[5]))) return false;
       if (!force && hidden((l.pin || l.p).x, Math.min(y, l.vol ? l.vol.h : y), (l.pin || l.p).z, l, solids)) return false;
       taken.push(box); return true;
     };
+    let named = 0, free = 0;
     for (const [, l] of near) {
-      if (keep.size >= LABEL_MAX) break;
-      const half = (l.displayName || l.name).length * 3.6 + 9; // the font is monospaced
-      const pin = HEIGHTS.map((k) => (k === 1 ? l.top : l.vol.h * k)), force = l === hover || l === sel;
+      const force = l === hover || l === sel; if (!force && named >= LABEL_MAX) break;
+      // The owner shows only on the building pointed at or selected. The font is monospaced.
+      const full = l.displayName || l.name, half = (force ? full : full.split('/')[1]).length * 3.6 + 9;
+      const pin = HEIGHTS.map((k) => (k === 1 ? l.top : l.vol.h * k));
       const y = pin.find((q) => fits(l, q, half, false)) ?? (force ? pin.find((q) => fits(l, q, half, true)) : undefined);
-      if (y !== undefined) { l.pinY = y; keep.add(l); }
+      if (y !== undefined) { l.pinY = y; keep.add(l); if (!force) named++; }
     }
     for (const [l, lab] of labels) if (!keep.has(l)) { labels.delete(l); lab.style.display = 'none'; spare.push(lab); }
     for (const l of keep) {
@@ -567,7 +570,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
       }
       lab.classList.toggle('sel', l === sel); lab.classList.toggle('hover', l === hover);
     }
-    for (const f of freeLots) { f.pinY = f.top; f.shown = cam.position.distanceTo(f.p) < LABEL_DIST && fits(f, f.top, 45, false); if (!f.shown) f.lab.style.display = 'none'; }
+    for (const f of freeLots) { f.pinY = f.top; f.shown = free < FREE_MAX && cam.position.distanceTo(f.p) < LABEL_DIST && fits(f, f.top, 45, false); if (f.shown) free++; else f.lab.style.display = 'none'; }
   }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
