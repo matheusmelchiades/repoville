@@ -7,7 +7,12 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .stage { position:fixed; inset:0 } .stage canvas { display:block; width:100%; height:100%; cursor:grab; touch-action:none } .stage canvas:active { cursor:grabbing }
 .labels { position:fixed; inset:0; pointer-events:none; z-index:2; overflow:hidden }
 .lb { pointer-events:auto; cursor:pointer; position:absolute; left:0; top:0; white-space:nowrap; font:600 12px var(--font-mono), monospace; background:var(--raised); color:var(--ink); border:1px solid var(--line); padding:2px 7px; border-radius:2px }
-.lb.sel { background:var(--ink); color:var(--raised); border-color:var(--ink) }
+.lb span { display:none; font-weight:400 }
+.labels .lb::after { content:''; position:absolute; left:50%; top:100%; width:2px; height:16px; margin-left:-1px; background:var(--ink); pointer-events:none }
+.labels .lb::before { content:''; position:absolute; left:50%; top:calc(100% + 12px); width:8px; height:8px; margin-left:-4px; border-radius:50%; background:var(--action); border:1px solid var(--raised); z-index:1; pointer-events:none }
+.lb.sel { background:var(--ink); color:var(--raised); border-color:var(--ink); z-index:1 }
+.lb.hover { background:var(--action); color:var(--on-action); border-color:var(--action); z-index:2 }
+.lb.sel span, .lb.hover span { display:inline; color:inherit }
 .lb.free { background:transparent; border:1px dashed var(--line-strong); color:var(--muted) }
 .hud { position:fixed; background:var(--raised); border:1px solid var(--line); border-radius:4px; z-index:5 }
 .ov { margin:0; font:600 12px/1.4 var(--font-mono), monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--muted) }
