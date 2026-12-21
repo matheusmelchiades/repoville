@@ -3,10 +3,11 @@ import { parseRepo } from '@/lib/classify.mjs';
 import { fetchRepo, RepoError } from '@/lib/github';
 import { getStore, type Building } from '@/lib/store';
 import { announce } from '@/lib/ping';
+import { packCity, packText } from '@/lib/wire.mjs';
 
 export const dynamic = 'force-dynamic';
 
-// Every open tab asks for the city every few seconds. The CDN answers repeat requests
+// Tabs ask for the city when they open and when its version moves. The CDN answers repeat requests
 // (s-maxage), so at most one request per region every TTL reaches this function, and the
 // store then reads one small doc unless something changed. Cost does not grow with visitors.
 const TTL_MS = 10000;
@@ -29,8 +30,11 @@ function storeError(e: unknown) {
 // GET /api/repos          the current city, cached by the CDN for 10 s
 // GET /api/repos?v=123    the city at version 123. A version never changes, so the CDN
 //                         keeps it for a year and the database is read once per version.
+// Add &text=1 for descriptions and reasons instead of the buildings (see lib/wire.mjs).
 export async function GET(req: Request) {
-  const want = Number(new URL(req.url).searchParams.get('v')) || 0;
+  const params = new URL(req.url).searchParams;
+  const want = Number(params.get('v')) || 0;
+  const pack = params.get('text') ? packText : packCity;
   try {
     const store = getStore();
     if (!cache || Date.now() - cache.at > TTL_MS || (want && want !== cache.version)) {
@@ -38,11 +42,11 @@ export async function GET(req: Request) {
     }
     const exact = want && want === cache.version;
     return NextResponse.json(
-      { repos: cache.repos, version: cache.version },
+      { ...pack(cache.repos), version: cache.version },
       { headers: { 'Cache-Control': exact ? YEAR : 'public, s-maxage=10, stale-while-revalidate=60' } },
     );
   } catch (e) {
-    if (cache) return NextResponse.json({ repos: cache.repos, version: cache.version, stale: true });
+    if (cache) return NextResponse.json({ ...pack(cache.repos), version: cache.version, stale: true });
     return storeError(e);
   }
 }
