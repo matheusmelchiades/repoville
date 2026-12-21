@@ -52,6 +52,17 @@ async function raw(full: string, branch: string, file: string): Promise<string |
   return res.ok ? res.text() : null;
 }
 
+// A detail the building can do without: if GitHub fails to answer, use the fallback. Running
+// out of quota is the exception, because every other answer would be missing too.
+async function optional<T>(fallback: T, ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask();
+  } catch (e) {
+    if (e instanceof RepoError && e.code === 'rate_limit') throw e;
+    return fallback;
+  }
+}
+
 export async function fetchRepo(name: string): Promise<RepoInfo> {
   const res = await gh(`/repos/${name}`);
   if (!res) throw new RepoError('not_found', "We couldn't find that repository. Does it exist, and is it public?", 404);
@@ -60,69 +71,48 @@ export async function fetchRepo(name: string): Promise<RepoInfo> {
   const full: string = r.full_name;
   const branch: string = r.default_branch || 'main';
 
-  // Contributors: ask for one per page; the "last" page number in the Link header is the
-  // total. One request whatever the size of the team.
-  let contributors = 0;
-  try {
-    const c = await gh(`/repos/${full}/contributors?per_page=1&anon=1`);
-    if (c && c.status !== 204) {
+  // Everything below asks for different things about the same repo, so it is asked at once:
+  // building a house takes three round trips, not one per question.
+  const [contributors, rootFiles, code] = await Promise.all([
+    // One per page: the "last" page number in the Link header is the total. One request
+    // whatever the size of the team.
+    optional(0, async () => {
+      const c = await gh(`/repos/${full}/contributors?per_page=1&anon=1`);
+      if (!c || c.status === 204) return 0;
       const last = (c.headers.get('link') || '').match(/[?&]page=(\d+)>;\s*rel="last"/);
-      contributors = last ? Number(last[1]) : ((await c.json()) as unknown[]).length;
-    }
-  } catch (e) {
-    if (e instanceof RepoError && e.code === 'rate_limit') throw e;
-  }
+      return last ? Number(last[1]) : ((await c.json()) as unknown[]).length;
+    }),
+    optional<string[]>([], async () => {
+      const t = await gh(`/repos/${full}/contents/?ref=${encodeURIComponent(branch)}`);
+      return t ? ((await t.json()) as { name: string }[]).map((f) => f.name) : [];
+    }),
+    // Code size: GitHub's `size` counts git history and binaries (images, datasets), so a small
+    // repo full of PNGs looks huge. The languages endpoint gives bytes of real code. One request.
+    optional(0, async () => {
+      const l = await gh(`/repos/${full}/languages`);
+      return l ? Math.round(Object.values((await l.json()) as Record<string, number>).reduce((a, b) => a + b, 0) / 1024) : 0;
+    }),
+  ]);
+  const read = async (f: string) => (rootFiles.some((x) => x.toLowerCase() === f) ? raw(full, branch, f) : null);
 
-  let rootFiles: string[] = [];
-  try {
-    const t = await gh(`/repos/${full}/contents/?ref=${encodeURIComponent(branch)}`);
-    if (t) rootFiles = ((await t.json()) as { name: string }[]).map((f) => f.name);
-  } catch (e) {
-    if (e instanceof RepoError && e.code === 'rate_limit') throw e;
-  }
-  const has = (f: string) => rootFiles.some((x) => x.toLowerCase() === f);
+  const [pkgText, requirements, goMod, pyproject, ...folders] = await Promise.all([
+    read('package.json'), read('requirements.txt'), read('go.mod'), read('pyproject.toml'),
+    // Monorepos: count the packages/apps/services folders' children, to size the condo.
+    ...['packages', 'apps', 'services', 'libs'].filter((dir) => rootFiles.includes(dir)).map((dir) => optional(0, async () => {
+      const p = await gh(`/repos/${full}/contents/${dir}?ref=${encodeURIComponent(branch)}`);
+      return p ? ((await p.json()) as { type: string }[]).filter((x) => x.type === 'dir').length : 0;
+    })),
+  ]);
+  const packages = (folders as number[]).reduce((a, n) => a + n, 0);
 
   let packageJson: Record<string, unknown> | null = null;
-  let deps: string[] = [];
-  if (has('package.json')) {
-    const txt = await raw(full, branch, 'package.json');
-    try {
-      packageJson = txt ? JSON.parse(txt) : null;
-    } catch {
-      packageJson = null;
-    }
-    if (packageJson) {
-      for (const k of ['dependencies', 'devDependencies', 'peerDependencies']) deps.push(...Object.keys((packageJson[k] as object) || {}));
-    }
-  }
-  if (has('requirements.txt')) deps.push(...depsFromRequirements((await raw(full, branch, 'requirements.txt')) || ''));
-  if (has('go.mod')) deps.push(...depsFromGoMod((await raw(full, branch, 'go.mod')) || ''));
-  if (has('pyproject.toml')) {
-    const t = (await raw(full, branch, 'pyproject.toml')) || '';
-    deps.push(...[...t.matchAll(/["']([A-Za-z0-9_.-]+)\s*[<>=~!\[;"']/g)].map((m) => m[1].toLowerCase()));
-  }
-
-  // Code size: GitHub's `size` counts git history and binaries (images, datasets), so a small
-  // repo full of PNGs looks huge. The languages endpoint gives bytes of real code. One request.
-  let code = 0;
   try {
-    const l = await gh(`/repos/${full}/languages`);
-    if (l) code = Math.round(Object.values((await l.json()) as Record<string, number>).reduce((a, b) => a + b, 0) / 1024);
-  } catch (e) {
-    if (e instanceof RepoError && e.code === 'rate_limit') throw e;
-  }
-
-  // Monorepos: count the packages/apps/services folders' children, to size the condo.
-  let packages = 0;
-  for (const dir of ['packages', 'apps', 'services', 'libs']) {
-    if (!rootFiles.includes(dir)) continue;
-    try {
-      const p = await gh(`/repos/${full}/contents/${dir}?ref=${encodeURIComponent(branch)}`);
-      if (p) packages += ((await p.json()) as { type: string }[]).filter((x) => x.type === 'dir').length;
-    } catch (e) {
-      if (e instanceof RepoError && e.code === 'rate_limit') throw e;
-    }
-  }
+    packageJson = pkgText ? JSON.parse(pkgText) : null;
+  } catch { /* a broken package.json counts as none */ }
+  const deps: string[] = [];
+  if (packageJson) for (const k of ['dependencies', 'devDependencies', 'peerDependencies']) deps.push(...Object.keys((packageJson[k] as object) || {}));
+  deps.push(...depsFromRequirements(requirements || ''), ...depsFromGoMod(goMod || ''));
+  deps.push(...[...(pyproject || '').matchAll(/["']([A-Za-z0-9_.-]+)\s*[<>=~!\[;"']/g)].map((m) => m[1].toLowerCase()));
 
   const { kind, reasons } = classify({ stars: r.stargazers_count, forks: r.forks_count, contributors, rootFiles, packageJson, deps });
   return {
