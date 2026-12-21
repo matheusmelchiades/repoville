@@ -45,6 +45,8 @@ export default function Home() {
     let c: City | null = null;
     try {
       c = createCity(stage.current!, labels.current!, {
+        // Labels keep clear of the boxes on top of the city.
+        avoid: () => [...document.querySelectorAll('.hud')].map((el) => el.getBoundingClientRect()),
         onSelect: (name: string | null, what?: string) => {
           if (what === 'free') { input.current?.focus(); return; }
           setSel(name);

@@ -7,7 +7,8 @@ const FREE_LOTS = 3;
 const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
 const PIECES = 16; // blocks, parks and plazas laid out at a time as the city grows
 const FOG_NEAR = 180, FOG_FAR = 520;
-const LABEL_MAX = 80, LABEL_DIST = 260; // labels on screen at once, nearest first
+const LABEL_MAX = 24, LABEL_DIST = 260; // labels on screen at once, and how far they reach (tall buildings, further)
+const PIN = 16; // pixels between a label and the point of the building it names
 const BUILD_MS = 5; // time per frame spent raising buildings
 // Distance from the camera to a chunk. Details are kept as far as the fog lets them be seen
 // and dropped a little further out, so going back and forth doesn't rebuild the same streets.
@@ -17,7 +18,7 @@ const GROW_MAX = 24; // more newcomers than this at once appear without the anim
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
 
-export function createCity(container, labelsEl, { onSelect }) {
+export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const r = new THREE.WebGLRenderer({ antialias: true });
   r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
@@ -239,6 +240,15 @@ export function createCity(container, labelsEl, { onSelect }) {
     return { w: f.w * slim, d: f.w * (f.shape === 'slab' ? 0.5 : f.shape === 'twin' ? 0.44 : slim), h: 3 + f.floors * f.storey, x: 0, z: 0 };
   }
 
+  // The same volume where it stands: what hides other buildings from view, and what gets tinted.
+  function volume(l) {
+    if (l.vol) return l.vol;
+    const f = form(l), { x, z, w, d, h } = massing(f), { angle } = lotAt(l.lot), c = Math.cos(angle), s = Math.sin(angle);
+    const at = (x) => ({ x: l.p.x + x * c + z * s, z: l.p.z - x * s + z * c });
+    l.pin = at(f.kind === 'arranha' && f.shape === 'twin' ? -f.w * 0.3 - 0.2 : x); // labels point at the taller twin, not at the gap
+    return (l.vol = { ...at(x), w, d, h, angle, c, s });
+  }
+
   // Turn scaffolding into vertices in world coordinates: one part per shared material, and the
   // box around them all. Colours are 16-bit because the dark tones need it.
   const _n = new THREE.Vector3(), _nm = new THREE.Matrix3();
@@ -345,7 +355,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     for (let k = 0; k < FREE_LOTS; k++, next++) {
       const p = lotPos(next), m = new THREE.Mesh(freeGeo, shared.free);
       m.rotation.set(-Math.PI / 2, 0, lotAt(next).angle); m.position.set(p.x, 0.05, p.z); world.add(m);
-      const lab = mkLabel('+ free lot', 'free'); lab.tabIndex = -1; lab.onclick = () => onSelect(null, 'free');
+      const lab = mkLabel('+ free lot', 'free'); lab.tabIndex = -1; lab.style.display = 'none'; lab.onclick = () => onSelect(null, 'free');
       freeLots.push({ mesh: m, lab, p, top: 0.5 });
     }
     layout(next); changed();
@@ -428,20 +438,22 @@ export function createCity(container, labelsEl, { onSelect }) {
   const MIN_D = 14, MAX_D = 320;
   const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
-  let drag = null;
+  let drag = null, pointer = null; // pointer: where the mouse went since the last look under it
   cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, b: e.button, moved: 0, shift: e.shiftKey }; cv.setPointerCapture(e.pointerId); });
-  cv.addEventListener('pointermove', (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; fly = null; if (drag.b === 2 || drag.shift) pan(-dx * dist / 700, -dy * dist / 700); else { yaw -= dx * 0.005; pitch = Math.min(1.35, Math.max(0.18, pitch + dy * 0.004)); } });
+  cv.addEventListener('pointermove', (e) => { if (!drag) { pointer = e.pointerType === 'mouse' ? e : null; return; } const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; fly = null; if (drag.b === 2 || drag.shift) pan(-dx * dist / 700, -dy * dist / 700); else { yaw -= dx * 0.005; pitch = Math.min(1.35, Math.max(0.18, pitch + dy * 0.004)); } });
   cv.addEventListener('pointerup', (e) => { if (drag && drag.moved < 6) pick(e); drag = null; });
+  cv.addEventListener('pointerleave', () => { pointer = null; point(null); });
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   // Smooth zoom: the wheel (or trackpad pinch, which arrives as ctrl+wheel) moves a goal and
   // the camera eases toward it every frame. Delta is scaled, not just its sign, so trackpads glide.
-  cv.addEventListener('wheel', (e) => {
+  const wheel = (e) => {
     e.preventDefault();
     if (fly) { distGoal = dist; fly = null; }
     const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
     const k = Math.max(-0.5, Math.min(0.5, px * (e.ctrlKey ? 0.01 : 0.0015)));
     distGoal = Math.min(MAX_D, Math.max(MIN_D, distGoal * Math.exp(k)));
-  }, { passive: false });
+  };
+  for (const el of [cv, labelsEl]) el.addEventListener('wheel', wheel, { passive: false }); // labels don't get in the way of zooming
   const keys = {};
   const kd = (e) => { if (/INPUT|TEXTAREA/.test(e.target.tagName)) return; keys[e.key.toLowerCase()] = 1; };
   const ku = (e) => { keys[e.key.toLowerCase()] = 0; };
@@ -449,7 +461,7 @@ export function createCity(container, labelsEl, { onSelect }) {
   const ray = new THREE.Raycaster(), mv = new THREE.Vector2();
   // Box first, then the triangles of the buildings whose box was hit, nearest box first.
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _hit = new THREE.Vector3();
-  function pick(e) {
+  function under(e) {
     const rc = cv.getBoundingClientRect(); mv.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(mv, cam);
     const o = ray.ray.origin, boxes = [];
     for (const l of lots.values()) if (l.box && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
@@ -463,11 +475,21 @@ export function createCity(container, labelsEl, { onSelect }) {
         const t = _hit.distanceTo(o); if (t < best) { best = t; name = l.name; }
       }
     }
-    select(name, true);
+    return name && lots.get(name);
   }
+  const pick = (e) => { const l = under(e); select(l ? l.name : null, true); };
   function flyTo(L) { const d = Math.max(52, L.top * 2.6), to = new THREE.Vector3(L.p.x, Math.min(L.top * 0.45, 14), L.p.z); if (innerWidth > 720) to.addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), d * 0.22); if (still) { target.copy(to); dist = distGoal = d; return; } fly = { from: target.clone(), to, d0: dist, d1: d, t: 0 }; }
-  let sel = null;
-  function select(name, doFly) { sel = name && lots.get(name) || null; if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
+  let sel = null, hover = null;
+  // The building under the mouse, or whose label is, is tinted and gets its label on top.
+  function point(l) { if (l === hover) return; hover = l || null; cv.style.cursor = hover ? 'pointer' : ''; mark(hoverMark, hover); redraw = labelsDue = true; }
+  const marker = (opacity) => {
+    const g = new THREE.Group(), color = '#e2531f'; g.visible = false; sc.add(g);
+    g.add(new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })), new THREE.LineSegments(new THREE.EdgesGeometry(UNIT_BOX), new THREE.LineBasicMaterial({ color })));
+    return g;
+  };
+  const hoverMark = marker(0.3), selMark = marker(0.12);
+  function mark(g, l) { g.visible = !!l; if (!l) return; const v = volume(l); g.position.set(v.x, v.h / 2 + 0.1, v.z); g.rotation.y = v.angle; g.scale.set(v.w + 1.2, v.h + 0.8, v.d + 1.2); }
+  function select(name, doFly) { sel = name && lots.get(name) || null; mark(selMark, sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
 
   function setNight(night) {
     const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
@@ -484,26 +506,68 @@ export function createCity(container, labelsEl, { onSelect }) {
   const resize = () => { const w = W = container.clientWidth, h = Hh = container.clientHeight; redraw = labelsDue = true; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
   const ro = new ResizeObserver(resize); ro.observe(container); resize();
   const v = new THREE.Vector3(); let last = performance.now(), raf = 0, view = '', shadowAt = '';
-  const project = (l) => { v.set(l.p.x, l.top * (l.scale ?? 1) + 2.2, l.p.z).project(cam); return v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1; };
+  // Screen position of a point `y` metres up a building.
+  const toScreen = (l, y) => { const p = l.pin || l.p; v.set(p.x, y, p.z).project(cam); return v.z < 1 ? { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * Hh } : null; };
   const place = (lab, l) => {
-    const d = cam.position.distanceTo(l.p), vis = project(l) && d < LABEL_DIST; lab.style.display = vis ? '' : 'none';
-    if (vis) { lab.style.transform = `translate(${(v.x + 1) / 2 * W}px,${(1 - v.y) / 2 * Hh}px) translate(-50%,-100%)`; lab.style.opacity = String(Math.max(0.2, Math.min(1, (LABEL_DIST - d) / 90))); }
+    const at = toScreen(l, l.pinY * (l.scale ?? 1)); lab.style.display = at ? '' : 'none';
+    if (at) lab.style.transform = `translate(${at.x}px,${at.y - PIN}px) translate(-50%,-100%)`;
   };
-  // The nearest buildings in view get a label. A building keeps its button while it stays
-  // chosen; the buttons of those that leave are reused.
-  const labels = new Map(), spare = [];
+  // Does any of these buildings stand between the camera and a point?
+  function hidden(x, y, z, self, solids) {
+    const o = cam.position, dx = x - o.x, dy = y - o.y, dz = z - o.z, flat = dx * dx + dz * dz || 1;
+    for (const l of solids) {
+      if (l === self) continue;
+      const b = l.vol, ex = o.x - b.x, ez = o.z - b.z, reach = (b.w + b.d) / 2;
+      const near = Math.max(0, Math.min(1, -(ex * dx + ez * dz) / flat)), mx = ex + dx * near, mz = ez + dz * near;
+      if (mx * mx + mz * mz > reach * reach) continue; // the line of sight passes well clear of it
+      let t0 = 0, t1 = 0.999;
+      for (const [p, q, lo, hi] of [[ex * b.c - ez * b.s, dx * b.c - dz * b.s, -b.w / 2, b.w / 2], [ex * b.s + ez * b.c, dx * b.s + dz * b.c, -b.d / 2, b.d / 2], [o.y, dy, 0, b.h]]) {
+        if (Math.abs(q) < 1e-9) { if (p < lo || p > hi) t1 = -1; continue; }
+        const a = (lo - p) / q, c = (hi - p) / q; t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c));
+      }
+      if (t0 < t1) return true;
+    }
+    return false;
+  }
+  // A label names what can be seen: its pin goes on the roof or, when that is hidden or off
+  // screen, on the highest part of the building in plain view. Buildings with nothing to pin,
+  // or whose label would cover another one, go without; pointing at them shows their name.
+  // A building keeps its button while it is labelled; the buttons of those that leave are reused.
+  const labels = new Map(), spare = [], HEIGHTS = [1, 0.85, 0.7, 0.55, 0.4, 0.25];
   function chooseLabels() {
-    const near = [];
-    for (const l of lots.values()) { if (!l.box) continue; const d = cam.position.distanceToSquared(l.p); if (d < LABEL_DIST * LABEL_DIST && project(l)) near.push([l === sel ? -1 : d, l]); }
-    near.sort((a, b) => a[0] - b[0]); near.length = Math.min(near.length, LABEL_MAX);
-    const keep = new Set(near.map((n) => n[1]));
-    for (const [l, lab] of labels) if (!keep.has(l)) { labels.delete(l); lab.style.display = 'none'; lab.classList.remove('sel'); spare.push(lab); }
-    let z = keep.size; // where labels overlap, the nearest is on top
+    const near = [], solids = [], taken = avoid().map((q) => [q.left, q.top, q.right, q.bottom]), keep = new Set();
+    for (const l of lots.values()) {
+      const d = cam.position.distanceTo(l.p); if (l !== hover && l !== sel && (d > LABEL_DIST + l.top || (!l.box && !growing.has(l)))) continue;
+      volume(l); solids.push(l);
+      // Near and tall first. The ones already labelled have an edge, so labels don't flicker.
+      near.push([l === hover ? -2 : l === sel ? -1 : (d / Math.sqrt(l.top)) * (labels.has(l) ? 0.7 : 1), l]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    const fits = (l, y, half, force) => {
+      const at = toScreen(l, y); if (!at || at.x < 0 || at.x > W || at.y > Hh || at.y - PIN < 0) return false;
+      const box = [at.x - half, at.y - PIN - 22, at.x + half, at.y];
+      if (!force && (box[0] < 0 || box[1] < 0 || box[2] > W || taken.some((q) => box[0] < q[2] + 6 && box[2] > q[0] - 6 && box[1] < q[3] + 4 && box[3] > q[1] - 4))) return false;
+      if (!force && hidden((l.pin || l.p).x, Math.min(y, l.vol ? l.vol.h : y), (l.pin || l.p).z, l, solids)) return false;
+      taken.push(box); return true;
+    };
+    for (const [, l] of near) {
+      if (keep.size >= LABEL_MAX) break;
+      const half = (l.displayName || l.name).length * 3.6 + 9; // the font is monospaced
+      const pin = HEIGHTS.map((k) => (k === 1 ? l.top : l.vol.h * k)), force = l === hover || l === sel;
+      const y = pin.find((q) => fits(l, q, half, false)) ?? (force ? pin.find((q) => fits(l, q, half, true)) : undefined);
+      if (y !== undefined) { l.pinY = y; keep.add(l); }
+    }
+    for (const [l, lab] of labels) if (!keep.has(l)) { labels.delete(l); lab.style.display = 'none'; spare.push(lab); }
     for (const l of keep) {
       let lab = labels.get(l);
-      if (!lab) { lab = spare.pop() || mkLabel(''); lab.textContent = l.displayName || l.name; lab.onclick = () => select(l.name, true); labels.set(l, lab); }
-      lab.classList.toggle('sel', l === sel); lab.style.zIndex = String(z--);
+      if (!lab) {
+        lab = spare.pop() || mkLabel(''); labels.set(l, lab);
+        const [owner, name] = (l.displayName || l.name).split('/'), o = document.createElement('span'); o.textContent = owner + '/'; lab.replaceChildren(o, name);
+        lab.onclick = () => select(l.name, true); lab.onpointerenter = () => point(l); lab.onpointerleave = () => point(null);
+      }
+      lab.classList.toggle('sel', l === sel); lab.classList.toggle('hover', l === hover);
     }
+    for (const f of freeLots) { f.pinY = f.top; f.shown = cam.position.distanceTo(f.p) < LABEL_DIST && fits(f, f.top, 45, false); if (!f.shown) f.lab.style.display = 'none'; }
   }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -520,6 +584,7 @@ export function createCity(container, labelsEl, { onSelect }) {
     const seen = [target.x, target.y, target.z, yaw, pitch, dist].join();
     if (seen !== view) { view = seen; redraw = labelsDue = streamDue = true; camUpdate(); cam.updateMatrixWorld(); }
     if (streamDue) stream();
+    if (pointer && !drag && !fly) { const e = pointer; pointer = null; point(under(e)); }
     if (queue.size) work();
     if (redraw) {
       sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
@@ -528,14 +593,14 @@ export function createCity(container, labelsEl, { onSelect }) {
     // While the camera moves, choose labels a few times a second and once more when it stops.
     const choose = labelsDue && (!redraw || now - labelsAt > 150);
     if (choose) { chooseLabels(); labelsAt = now; labelsDue = false; }
-    if (choose || redraw) labels.forEach((lab, l) => place(lab, l));
-    if (redraw) { freeLots.forEach((f) => place(f.lab, f)); r.render(sc, cam); redraw = false; }
+    if (choose || redraw) { labels.forEach((lab, l) => place(lab, l)); freeLots.forEach((f) => { if (f.shown) place(f.lab, f); }); }
+    if (redraw) { r.render(sc, cam); redraw = false; }
     raf = requestAnimationFrame(loop);
   }
   raf = requestAnimationFrame(loop);
 
   return {
     setRepos, add: (b) => add(b, true), select, setNight,
-    dispose() { cancelAnimationFrame(raf); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
+    dispose() { cancelAnimationFrame(raf); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }
