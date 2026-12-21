@@ -440,12 +440,13 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
   const zoomTo = (d) => Math.min(MAX_D, Math.max(MIN_D, d));
-  const land = () => { if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
+  let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false; const shift = { x: 0, y: 0 };
+  const land = () => { focused = false; if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
   let drag = null, pointer = null; // pointer: where the mouse went since the last look under it
   // One finger turns, like the mouse. Two fingers hold the ground: spreading them zooms on what is
   // between them, moving them together moves the city. A label under a finger doesn't get in the way.
   const fingers = new Map(); let pinch = null;
-  const grip = () => { const [a, b] = [...fingers.values()], rc = cv.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - rc.left - rc.width / 2, y: (a.y + b.y) / 2 - rc.top - rc.height / 2, gap: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+  const grip = () => { const [a, b] = [...fingers.values()], rc = cv.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - rc.left - rc.width / 2 - shift.x, y: (a.y + b.y) / 2 - rc.top - rc.height / 2 - shift.y, gap: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) }; };
   const meters = () => 2 * dist * Math.tan(cam.fov * Math.PI / 360) / cv.clientHeight; // per pixel, around the target
   function pinchMove() {
     const g = grip(), m0 = meters(); dist = distGoal = zoomTo(dist * pinch.gap / g.gap);
@@ -519,7 +520,31 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     return name && lots.get(name);
   }
   const pick = (e) => { const l = under(e); select(l ? l.name : null, true); };
-  function flyTo(L) { const d = Math.max(52, L.top * 2.6), to = new THREE.Vector3(L.p.x, Math.min(L.top * 0.45, 14), L.p.z); if (innerWidth > 720) to.addScaledVector(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), d * 0.22); if (still) { target.copy(to); dist = distGoal = d; return; } fly = { from: target.clone(), to, d0: dist, d1: d, t: 0 }; }
+  // Bring a building whole into the part of the screen nothing covers, seen from the side where the
+  // neighbours hide it least. Turns no more than it has to.
+  function flyTo(L) {
+    const b = volume(L), R = Math.hypot(b.w, b.d) / 2, to = new THREE.Vector3(b.x, L.top / 2, b.z), t = Math.tan(cam.fov * Math.PI / 360);
+    const high = t * Math.max(0.2, (Hh - clear.top - clear.bottom) / Hh) * 0.86, wide = t * W / Hh * Math.max(0.2, (W - clear.left - clear.right) / W) * 0.8;
+    const far = (p) => zoomTo(Math.max(34, (L.top / 2 * Math.cos(p) + R * Math.sin(p)) / high + L.top / 2 * Math.sin(p), R / wide + R));
+    const solids = [...lots.values()].filter((l) => l !== L && l.p.distanceTo(L.p) < MAX_D); solids.forEach(volume);
+    let best = Infinity, view = { yaw, pitch, d: 0 };
+    for (const p of [Math.min(0.75, Math.max(0.4, pitch)), 0.6, 0.85, 1.05]) for (let k = -12; k < 12; k++) {
+      const y = yaw + k * Math.PI / 12, d = far(p), side = R * 0.6; let cost = Math.abs(k) * 0.12 + Math.abs(p - 0.6);
+      cam.position.set(to.x + d * Math.cos(p) * Math.sin(y), to.y + d * Math.sin(p), to.z + d * Math.cos(p) * Math.cos(y));
+      for (const h of [0.1, 0.35, 0.6, 0.9]) for (const q of [-side, side]) if (hidden(to.x + q * Math.cos(y), L.top * h, to.z - q * Math.sin(y), L, solids)) cost += 1;
+      if (cost < best) { best = cost; view = { yaw: y, pitch: p, d }; }
+    }
+    camUpdate(); focused = true;
+    if (still) { target.copy(to); dist = distGoal = view.d; yaw = view.yaw; pitch = view.pitch; return; }
+    fly = { from: target.clone(), to, d0: dist, d1: view.d, y0: yaw, y1: view.yaw, p0: pitch, p1: view.pitch, t: 0 };
+  }
+  // What covers the edges of the screen, in pixels. The middle of the view moves to what is left, and
+  // the selected building is framed again unless someone has moved the camera since.
+  function setClear(c) {
+    if (['top', 'right', 'bottom', 'left'].every((k) => c[k] === clear[k])) return;
+    clear = c; if (sel && focused) flyTo(sel);
+  }
+  function lens() { cam.setViewOffset(W, Hh, -shift.x, -shift.y, W, Hh); }
   let sel = null, hover = null;
   // The building under the mouse, or whose label is, is tinted and gets its label on top.
   function point(l) { if (l === hover) return; hover = l || null; cv.style.cursor = hover ? 'pointer' : ''; mark(hoverMark, hover); redraw = labelsDue = true; }
@@ -528,7 +553,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     g.add(new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })), new THREE.LineSegments(new THREE.EdgesGeometry(UNIT_BOX), new THREE.LineBasicMaterial({ color })));
     return g;
   };
-  const hoverMark = marker(0.3), selMark = marker(0.12);
+  const hoverMark = marker(0.3), selMark = marker(0.03);
   function mark(g, l) { g.visible = !!l; if (!l) return; const v = volume(l); g.position.set(v.x, v.h / 2 + 0.1, v.z); g.rotation.y = v.angle; g.scale.set(v.w + 1.2, v.h + 0.8, v.d + 1.2); }
   function select(name, doFly) { sel = name && lots.get(name) || null; mark(selMark, sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
 
@@ -544,7 +569,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
 
   // ---------- loop ----------
   let W = 1, Hh = 1;
-  const resize = () => { const w = W = container.clientWidth, h = Hh = container.clientHeight; redraw = labelsDue = true; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  const resize = () => { const w = W = container.clientWidth, h = Hh = container.clientHeight; redraw = labelsDue = true; r.setSize(w, h, false); lens(); if (sel && focused) flyTo(sel); };
   const ro = new ResizeObserver(resize); ro.observe(container); resize();
   const v = new THREE.Vector3(); let last = performance.now(), raf = 0, view = '', shadowAt = '';
   // Screen position of a point `y` metres up a building.
@@ -615,16 +640,19 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const sp = dist * 0.9 * dt;
+    if (focused && ['w', 'a', 's', 'd', 'q', 'e', '+', '=', '-', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].some((k) => keys[k])) land();
     if (keys['+'] || keys['=']) distGoal = Math.max(MIN_D, distGoal * Math.exp(-dt * 1.5)); if (keys['-']) distGoal = Math.min(MAX_D, distGoal * Math.exp(dt * 1.5));
     if (keys.w || keys.arrowup) pan(0, -sp); if (keys.s || keys.arrowdown) pan(0, sp); if (keys.a) pan(-sp, 0); if (keys.d) pan(sp, 0);
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
-    if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
+    if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; yaw = fly.y0 + (fly.y1 - fly.y0) * k; pitch = fly.p0 + (fly.p1 - fly.p0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
     else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
     for (const l of growing) {
       l.grow = Math.min(1, l.grow + dt * 0.45); l.scale = l.solo.scale.y = Math.max(0.01, 1 - Math.pow(1 - l.grow, 3)); redraw = r.shadowMap.needsUpdate = true;
       if (l.grow >= 1) { growing.delete(l); join(l); } // its own meshes go when the chunk is rebuilt
     }
-    const seen = [target.x, target.y, target.z, yaw, pitch, dist].join();
+    const sx = (clear.left - clear.right) / 2, sy = (clear.top - clear.bottom) / 2;
+    if (shift.x !== sx || shift.y !== sy) { const k = still || Math.hypot(sx - shift.x, sy - shift.y) < 0.5 ? 1 : 1 - Math.exp(-dt * 6); shift.x += (sx - shift.x) * k; shift.y += (sy - shift.y) * k; lens(); }
+    const seen = [target.x, target.y, target.z, yaw, pitch, dist, shift.x, shift.y].join();
     if (seen !== view) { view = seen; redraw = labelsDue = streamDue = true; camUpdate(); cam.updateMatrixWorld(); }
     if (streamDue) stream();
     if (pointer && !drag && !fly) { const e = pointer; pointer = null; point(under(e)); }
@@ -643,7 +671,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   raf = requestAnimationFrame(loop);
 
   return {
-    setRepos, add: (b) => add(b, true), select, setNight,
+    setRepos, add: (b) => add(b, true), select, setNight, setClear,
     dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }

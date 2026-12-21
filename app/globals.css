@@ -62,3 +62,5 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
   .panel { width:auto; left:12px; right:12px; bottom:12px; max-width:none }
   .toast { top:80px; width:max-content }
 }
+.head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px } .head > div { display:flex; flex-direction:column; gap:4px } .head .icon { flex:none; margin:-8px -8px 0 0 }
+.panel.mini { padding:12px 18px } .mini .head { align-items:center } .mini .icon { margin-top:0 }

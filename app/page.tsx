@@ -27,6 +27,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [night, setNight] = useState(false);
+  const [mini, setMini] = useState(false); // details hidden: the building stays selected, and so does the choice
+  const panel = useRef<HTMLElement>(null);
   const [noGl, setNoGl] = useState(false);
   const toastTimer = useRef(0);
 
@@ -148,6 +150,22 @@ export default function Home() {
   }
 
   const s = repos.find((r) => r.name === sel) || null;
+  // Tell the city what the bar and the panel cover, so the selected building is framed in the rest.
+  const picked = s?.name;
+  useEffect(() => {
+    const tell = () => {
+      const box = panel.current?.getBoundingClientRect();
+      if (!box) { city.current?.setClear({ top: 0, right: 0, bottom: 0, left: 0 }); return; }
+      const across = box.width > window.innerWidth * 0.6; // on a phone it lies across the bottom, elsewhere it stands on the right
+      const top = (document.querySelector('.bar')?.getBoundingClientRect().bottom || 0) + 44; // room for the label over the roof
+      city.current?.setClear({ top, left: 0, bottom: across ? window.innerHeight - box.top : 16, right: !across && !mini ? window.innerWidth - box.left : 0 });
+    };
+    tell();
+    const ro = new ResizeObserver(tell);
+    if (panel.current) ro.observe(panel.current);
+    window.addEventListener('resize', tell);
+    return () => { ro.disconnect(); window.removeEventListener('resize', tell); };
+  }, [picked, mini]);
   const showList = open && q.trim().length > 0;
   const cta = busy ? 'Building…' : options[active]?.type === 'build' || (parsed && !options.length) ? 'Build' : 'Go';
 
@@ -219,15 +237,24 @@ export default function Home() {
       )}
 
       {s && (
-        <aside className="hud panel" aria-live="polite">
-          <p className="ov">{TYPES[s.kind]} · lot {s.lot + 1}</p>
-          <h2>{s.displayName}</h2>
+        <aside ref={panel} className={'hud panel' + (mini ? ' mini' : '')} aria-live="polite">
+          <div className="head">
+            <div>
+              <p className="ov">{TYPES[s.kind]} · lot {s.lot + 1}</p>
+              <h2>{s.displayName}</h2>
+            </div>
+            <button className="btn icon" aria-expanded={!mini} aria-label={mini ? 'Show details' : 'Hide details'} title={mini ? 'Show details' : 'Hide details'} onClick={() => setMini(!mini)}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={mini ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
+            </button>
+          </div>
+          {!mini && <>
           {s.description && <p className="small">{s.description}</p>}
           <p className="mono small muted">{[s.language, `${s.stars.toLocaleString('en-US')} ★`, `${s.forks.toLocaleString('en-US')} forks`].filter(Boolean).join(' · ')}</p>
           <p className="small"><b>Why a {TYPES[s.kind].toLowerCase()}:</b> {KIND_TEXT[s.kind].toLowerCase()}.</p>
           <div className="tags">{s.reasons.map((r) => <span key={r}>{r}</span>)}</div>
           <a className="btn" href={s.url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
           <p className="note">Security comes later: only the owner will see the building&apos;s real state.</p>
+          </>}
         </aside>
       )}
 
