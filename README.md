@@ -8,7 +8,7 @@ An open 3D city where every public GitHub repository becomes a building. Paste a
 npm install
 cp .env.example .env.local   # optional, see below
 npm run dev                  # http://localhost:3000
-npm test                     # building rules, URL parsing and search
+npm test                     # building rules, URL parsing, search and the security game
 ```
 
 ## Environment
@@ -58,6 +58,21 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `lib/live.ts`: keeps the city fresh: Realtime Database ping, with polling of the cached API as fallback.
 - `lib/search.mjs`: ranked search over owner, name, description, language and building type, tolerant of typos.
 
+- `lib/security.mjs`: the rules of the security game as a pure state machine. Tested.
+- `components/securityLayer.js`: what the game adds around a building: camera, gate, intruder, outline.
+- `components/SecurityDemo.tsx`: the game's panel.
+
+## Security demo
+
+"Play the security demo", or `/?play=security`, runs the proposed game on a sample building that exists only in your tab. It is a simulation: no real repo is checked.
+
+1. **Normal day.** Protections in the repo become pieces of the building, and each gives more time.
+2. **Intruder.** A flaw arrives with a deadline, shorter when it is worse.
+3. **Fix.** Only the fixed version sends the intruder away. An empty commit doesn't.
+4. **Lights on.** The faster the answer, the more windows light up.
+
+If time runs out the building goes into renovation, with a replay. Deadlines and bonuses are first guesses, in `lib/security.mjs`.
+
 ## Not there yet
 
-Owner login, the security layer and vulnerability checks (OSV). The security game is still open on purpose.
+Owner login and vulnerability checks on real repos (OSV).

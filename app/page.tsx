@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCity } from '@/components/cityEngine';
+import { SecurityDemo } from '@/components/SecurityDemo';
 import { TYPES, KIND_TEXT, parseRepo } from '@/lib/classify.mjs';
 import { searchRepos, warmSearch } from '@/lib/search.mjs';
 import { fetchText, watchRepos } from '@/lib/live';
@@ -27,6 +28,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [night, setNight] = useState(false);
+  const [demo, setDemo] = useState(false); // playing the security game on a sample building
+  const dayOrNight = useRef(false); // what it was before the game
   const [mini, setMini] = useState(false); // details hidden: the building stays selected, and so does the choice
   const panel = useRef<HTMLElement>(null);
   const [noGl, setNoGl] = useState(false);
@@ -84,6 +87,11 @@ export default function Home() {
     window.addEventListener('keydown', keys);
     return () => { stop(); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
   }, [say]);
+
+  const play = useCallback(() => { setNight((n) => { dayOrNight.current = n; return n; }); setSel(null); setOpen(false); setDemo(true); }, []);
+  const leave = useCallback(() => { setDemo(false); setNight(dayOrNight.current); }, []);
+  // ?play=security opens the game right away, so it can be shared as a link.
+  useEffect(() => { if (loaded && new URLSearchParams(window.location.search).get('play') === 'security') play(); }, [loaded, play]);
 
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
 
@@ -151,21 +159,21 @@ export default function Home() {
 
   const s = repos.find((r) => r.name === sel) || null;
   // Tell the city what the bar and the panel cover, so the selected building is framed in the rest.
-  const picked = s?.name;
+  const picked = demo ? 'demo' : s?.name;
   useEffect(() => {
     const tell = () => {
       const box = panel.current?.getBoundingClientRect();
       if (!box) { city.current?.setClear({ top: 0, right: 0, bottom: 0, left: 0 }); return; }
       const across = box.width > window.innerWidth * 0.6; // on a phone it lies across the bottom, elsewhere it stands on the right
       const top = (document.querySelector('.bar')?.getBoundingClientRect().bottom || 0) + 44; // room for the label over the roof
-      city.current?.setClear({ top, left: 0, bottom: across ? window.innerHeight - box.top : 16, right: !across && !mini ? window.innerWidth - box.left : 0 });
+      city.current?.setClear({ top, left: 0, bottom: across ? window.innerHeight - box.top : 16, right: !across && (demo || !mini) ? window.innerWidth - box.left : 0 });
     };
     tell();
     const ro = new ResizeObserver(tell);
     if (panel.current) ro.observe(panel.current);
     window.addEventListener('resize', tell);
     return () => { ro.disconnect(); window.removeEventListener('resize', tell); };
-  }, [picked, mini]);
+  }, [picked, mini, demo]);
   const showList = open && q.trim().length > 0;
   const cta = busy ? 'Building…' : options[active]?.type === 'build' || (parsed && !options.length) ? 'Build' : 'Go';
 
@@ -236,7 +244,13 @@ export default function Home() {
         </div>
       )}
 
-      {s && (
+      {demo && <SecurityDemo city={city} panel={panel} setNight={setNight} onLeave={leave} />}
+
+      {!demo && loaded && !noGl && (
+        <button className={'hud play' + (s ? ' aside' : '')} onClick={play}><span className="dot" aria-hidden="true" />Play the security demo</button>
+      )}
+
+      {s && !demo && (
         <aside ref={panel} className={'hud panel' + (mini ? ' mini' : '')} aria-live="polite">
           <div className="head">
             <div>
