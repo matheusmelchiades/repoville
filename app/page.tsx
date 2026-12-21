@@ -27,6 +27,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [night, setNight] = useState(false);
+  const [mini, setMini] = useState(false); // details hidden: the building stays selected, and so does the choice
+  const panel = useRef<HTMLElement>(null);
   const [noGl, setNoGl] = useState(false);
   const toastTimer = useRef(0);
 
@@ -148,6 +150,22 @@ export default function Home() {
   }
 
   const s = repos.find((r) => r.name === sel) || null;
+  // Tell the city what the bar and the panel cover, so the selected building is framed in the rest.
+  const picked = s?.name;
+  useEffect(() => {
+    const tell = () => {
+      const box = panel.current?.getBoundingClientRect();
+      if (!box) { city.current?.setClear({ top: 0, right: 0, bottom: 0, left: 0 }); return; }
+      const across = box.width > window.innerWidth * 0.6; // on a phone it lies across the bottom, elsewhere it stands on the right
+      const top = (document.querySelector('.bar')?.getBoundingClientRect().bottom || 0) + 44; // room for the label over the roof
+      city.current?.setClear({ top, left: 0, bottom: across ? window.innerHeight - box.top : 16, right: !across && !mini ? window.innerWidth - box.left : 0 });
+    };
+    tell();
+    const ro = new ResizeObserver(tell);
+    if (panel.current) ro.observe(panel.current);
+    window.addEventListener('resize', tell);
+    return () => { ro.disconnect(); window.removeEventListener('resize', tell); };
+  }, [picked, mini]);
   const showList = open && q.trim().length > 0;
   const cta = busy ? 'Building…' : options[active]?.type === 'build' || (parsed && !options.length) ? 'Build' : 'Go';
 
@@ -156,43 +174,49 @@ export default function Home() {
       <div className="stage" ref={stage} />
       <div className="labels" ref={labels} />
 
-      <div className="hud brand">
-        <b>
-          <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
-          RepoVille
-        </b>
-        <span className="mono small muted">{repos.length} {repos.length === 1 ? 'repo' : 'repos'} in the city</span>
-      </div>
+      <header className="bar">
+        <div className="hud brand">
+          <b>
+            <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
+            <span className="name">RepoVille</span>
+          </b>
+          <span className="count mono small muted">{repos.length} {repos.length === 1 ? 'repo' : 'repos'} in the city</span>
+        </div>
 
-      <form className="hud search" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
-        <label htmlFor="q" className="sr">Search the city or paste a public repo URL</label>
-        <input
-          id="q" ref={input} value={q} role="combobox" aria-expanded={showList} aria-controls="results" aria-autocomplete="list"
-          aria-activedescendant={showList && options[active] ? `opt-${active}` : undefined}
-          onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 120)} onKeyDown={onKey}
-          placeholder="search, or paste github.com/owner/repo"
-        />
-        <button className="btn pri" disabled={busy}>{cta}</button>
-        {showList && (
-          <ul id="results" role="listbox" className="results">
-            {options.map((o, i) => (
-              <li key={o.type === 'build' ? 'build' : o.repo.name} id={`opt-${i}`} role="option" aria-selected={i === active}
-                className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(o); }} onMouseEnter={() => setActive(i)}>
-                {o.type === 'build' ? (
-                  <><b className="mono">Build {o.name}</b><span className="small muted">New building from GitHub</span></>
-                ) : (
-                  <><b className="mono">{o.repo.displayName}</b><span className="small muted">{[TYPES[o.repo.kind], o.repo.language, o.repo.description].filter(Boolean).join(' · ')}</span></>
-                )}
-              </li>
-            ))}
-            {!options.length && <li className="none small muted">No repo in the city matches. Paste a GitHub URL to build one.</li>}
-          </ul>
-        )}
-      </form>
+        <form className="hud search" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
+          <label htmlFor="q" className="sr">Search the city or paste a public repo URL</label>
+          <input
+            id="q" ref={input} value={q} role="combobox" aria-expanded={showList} aria-controls="results" aria-autocomplete="list"
+            aria-activedescendant={showList && options[active] ? `opt-${active}` : undefined}
+            onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 120)} onKeyDown={onKey}
+            placeholder="Search or paste a URL"
+          />
+          <button className={'btn pri' + (q.trim() || busy ? '' : ' idle')} disabled={busy}>{cta}</button>
+          {showList && (
+            <ul id="results" role="listbox" className="results">
+              {options.map((o, i) => (
+                <li key={o.type === 'build' ? 'build' : o.repo.name} id={`opt-${i}`} role="option" aria-selected={i === active}
+                  className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(o); }} onMouseEnter={() => setActive(i)}>
+                  {o.type === 'build' ? (
+                    <><b className="mono">Build {o.name}</b><span className="small muted">New building from GitHub</span></>
+                  ) : (
+                    <><b className="mono">{o.repo.displayName}</b><span className="small muted">{[TYPES[o.repo.kind], o.repo.language, o.repo.description].filter(Boolean).join(' · ')}</span></>
+                  )}
+                </li>
+              ))}
+              {!options.length && <li className="none small muted">No repo in the city matches. Paste a GitHub URL to build one.</li>}
+            </ul>
+          )}
+        </form>
 
-      <div className="hud right">
-        <button className="btn" aria-pressed={night} onClick={() => setNight(!night)}>{night ? 'Day' : 'Night'}</button>
-      </div>
+        <div className="hud right">
+          <button className="btn icon" aria-label="Night mode" title={night ? 'Switch to day (N)' : 'Switch to night (N)'} aria-pressed={night} onClick={() => setNight(!night)}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {night ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></> : <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />}
+            </svg>
+          </button>
+        </div>
+      </header>
 
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
@@ -213,19 +237,29 @@ export default function Home() {
       )}
 
       {s && (
-        <aside className="hud panel" aria-live="polite">
-          <p className="ov">{TYPES[s.kind]} · lot {s.lot + 1}</p>
-          <h2>{s.displayName}</h2>
+        <aside ref={panel} className={'hud panel' + (mini ? ' mini' : '')} aria-live="polite">
+          <div className="head">
+            <div>
+              <p className="ov">{TYPES[s.kind]} · lot {s.lot + 1}</p>
+              <h2>{s.displayName}</h2>
+            </div>
+            <button className="btn icon" aria-expanded={!mini} aria-label={mini ? 'Show details' : 'Hide details'} title={mini ? 'Show details' : 'Hide details'} onClick={() => setMini(!mini)}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={mini ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
+            </button>
+          </div>
+          {!mini && <>
           {s.description && <p className="small">{s.description}</p>}
           <p className="mono small muted">{[s.language, `${s.stars.toLocaleString('en-US')} ★`, `${s.forks.toLocaleString('en-US')} forks`].filter(Boolean).join(' · ')}</p>
           <p className="small"><b>Why a {TYPES[s.kind].toLowerCase()}:</b> {KIND_TEXT[s.kind].toLowerCase()}.</p>
           <div className="tags">{s.reasons.map((r) => <span key={r}>{r}</span>)}</div>
           <a className="btn" href={s.url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
           <p className="note">Security comes later: only the owner will see the building&apos;s real state.</p>
+          </>}
         </aside>
       )}
 
-      <div className="hud keys"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
+      <div className="hud keys mouse"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
+      <div className="hud keys touch">drag to turn · two fingers to zoom and move</div>
     </>
   );
 }

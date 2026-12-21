@@ -6,7 +6,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .mono { font-family:var(--font-mono), ui-monospace, monospace }
 .stage { position:fixed; inset:0 } .stage canvas { display:block; width:100%; height:100%; cursor:grab; touch-action:none } .stage canvas:active { cursor:grabbing }
 .labels { position:fixed; inset:0; pointer-events:none; z-index:2; overflow:hidden }
-.lb { pointer-events:auto; cursor:pointer; position:absolute; left:0; top:0; white-space:nowrap; font:600 12px var(--font-mono), monospace; background:var(--raised); color:var(--ink); border:1px solid var(--line); padding:2px 7px; border-radius:2px }
+.lb { pointer-events:auto; touch-action:none; cursor:pointer; position:absolute; left:0; top:0; white-space:nowrap; font:600 12px var(--font-mono), monospace; background:var(--raised); color:var(--ink); border:1px solid var(--line); padding:2px 7px; border-radius:2px }
 .lb span { display:none; font-weight:400 }
 .labels .lb::after { content:''; position:absolute; left:50%; top:100%; width:2px; height:16px; margin-left:-1px; background:var(--ink); pointer-events:none }
 .labels .lb::before { content:''; position:absolute; left:50%; top:calc(100% + 12px); width:8px; height:8px; margin-left:-4px; border-radius:50%; background:var(--action); border:1px solid var(--raised); z-index:1; pointer-events:none }
@@ -14,17 +14,22 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .lb.hover { background:var(--action); color:var(--on-action); border-color:var(--action); z-index:2 }
 .lb.sel span, .lb.hover span { display:inline; color:inherit }
 .lb.free { background:transparent; border:1px dashed var(--line-strong); color:var(--muted) }
-.hud { position:fixed; background:var(--raised); border:1px solid var(--line); border-radius:4px; z-index:5 }
+.hud { position:fixed; background:var(--raised); border:1px solid var(--line); border-radius:4px; z-index:5; touch-action:pan-x pan-y }
 .ov { margin:0; font:600 12px/1.4 var(--font-mono), monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--muted) }
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:0 16px; border-radius:2px; font:500 15px var(--font-display), sans-serif; text-decoration:none; cursor:pointer; border:1px solid var(--line-strong); background:transparent; color:var(--ink) }
 .btn.pri { border-color:var(--action); background:var(--action); color:var(--on-action); font-weight:700 }
 .btn:disabled { opacity:.55; cursor:progress }
 .btn:focus-visible, input:focus-visible, canvas:focus-visible, .lb:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
-.brand { top:16px; left:16px; padding:10px 14px; display:flex; flex-direction:column; gap:2px }
+/* Top bar: brand, search and day/night, all 56px high. Side columns are equal, so the search is centred when there is room. */
+.bar { position:fixed; top:16px; left:16px; right:16px; z-index:6; display:grid; grid-template-columns:1fr minmax(0,480px) 1fr; gap:12px; pointer-events:none }
+.bar > .hud { position:relative; height:56px; pointer-events:auto }
+.brand { justify-self:start; min-width:max-content; padding:0 14px; display:flex; flex-direction:column; justify-content:center; line-height:1.3 }
 .brand b { display:flex; align-items:center; gap:8px; font:700 17px var(--font-display), sans-serif }
-.search { top:16px; left:50%; transform:translateX(-50%); width:460px; max-width:calc(100% - 32px); padding:6px; display:flex; gap:6px }
-.search input { flex:1; min-height:44px; border:1px solid var(--line-strong); border-radius:2px; padding:0 12px; font:400 16px var(--font-mono), monospace; background:var(--raised); color:var(--ink) }
-.right { top:16px; right:16px; padding:6px }
+.search { padding:5px; display:flex; gap:6px }
+.search input { flex:1; text-overflow:ellipsis; min-height:44px; border:1px solid var(--line-strong); border-radius:2px; padding:0 12px; font:400 16px var(--font-mono), monospace; background:var(--raised); color:var(--ink) }
+.right { justify-self:end; min-width:max-content; padding:5px }
+.icon { width:44px; padding:0; border-color:transparent }
+@media (hover:hover) { .icon:hover { background:var(--sunken) } }
 .panel { right:16px; bottom:16px; width:360px; max-width:calc(100% - 32px); padding:18px; display:flex; flex-direction:column; gap:10px; max-height:calc(100% - 110px); overflow:auto }
 .panel h2 { margin:0; font:600 19px var(--font-mono), monospace; overflow-wrap:anywhere }
 .panel p { margin:0 } .muted { color:var(--muted) } .small { font-size:13px }
@@ -32,17 +37,30 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .note { border:1px solid var(--line); border-left:3px solid var(--line-strong); padding:8px 12px; font-size:13px }
 .keys { left:16px; bottom:16px; padding:8px 12px; font:400 13px var(--font-mono), monospace; color:var(--muted) }
 .kbd { display:inline-grid; place-items:center; min-width:22px; height:22px; padding:0 5px; background:var(--ink); color:var(--surface); font:700 12px var(--font-mono), monospace; border-radius:2px }
-.toast { left:50%; top:76px; transform:translateX(-50%); padding:8px 14px; font-size:14px; max-width:calc(100% - 32px) }
+.toast { left:50%; top:84px; transform:translateX(-50%); padding:8px 14px; font-size:14px; max-width:calc(100% - 32px) }
 .toast.err { border-left:3px solid var(--action) }
 .empty { left:50%; top:50%; transform:translate(-50%,-50%); padding:24px; width:420px; max-width:calc(100% - 32px); text-align:center; display:flex; flex-direction:column; gap:8px }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0) }
-@media (max-width:720px) { .brand, .keys { display:none } .search { top:70px } .panel { width:auto; left:16px } }
+.keys.touch { display:none }
+@media (pointer:coarse) { .keys.mouse { display:none } .keys.touch { display:block } }
+@media (max-width:1010px) { .panel ~ .keys { display:none } }
 .nogl { left:16px; top:96px; width:420px; max-width:calc(100% - 32px); max-height:calc(100% - 180px); overflow:auto; padding:16px; display:flex; flex-direction:column; gap:8px }
 .nogl ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px }
-.search { flex-wrap:wrap }
 .results { position:absolute; left:-1px; right:-1px; top:calc(100% + 4px); margin:0; padding:4px; list-style:none; background:var(--raised); border:1px solid var(--line); border-radius:4px; max-height:60vh; overflow:auto; box-shadow:0 8px 24px rgba(0,0,0,.12) }
 .results li { display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:2px; cursor:pointer }
 .results li b { font-weight:600; font-size:14px; overflow-wrap:anywhere }
 .results li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .results li.on { background:var(--sunken) }
 .results li.none { cursor:default }
+/* Phone: the three boxes become one bar. The Go button waits until there is something to send. */
+@media (max-width:720px) {
+  .bar { top:12px; left:12px; right:12px; grid-template-columns:auto 1fr auto; gap:0; background:var(--raised); border:1px solid var(--line); border-radius:4px; pointer-events:auto }
+  .bar > .hud { position:static; border:0; background:none }
+  .brand { padding:0 4px 0 12px } .name, .count, .btn.idle { display:none }
+  .right { padding-left:0 }
+  .keys.mouse, .keys.touch { display:none }
+  .panel { width:auto; left:12px; right:12px; bottom:12px; max-width:none }
+  .toast { top:80px; width:max-content }
+}
+.head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px } .head > div { display:flex; flex-direction:column; gap:4px } .head .icon { flex:none; margin:-8px -8px 0 0 }
+.panel.mini { padding:12px 18px } .mini .head { align-items:center } .mini .icon { margin-top:0 }

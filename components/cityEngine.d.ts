@@ -7,6 +7,7 @@ export function createCity(
   setRepos(list: Building[]): void;
   add(b: Building): void;
   select(name: string | null, fly: boolean): void;
+  setClear(px: { top: number; right: number; bottom: number; left: number }): void;
   setNight(night: boolean): void;
   dispose(): void;
 };
