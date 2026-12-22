@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { LOT, lotAt, piecesFor, piecesUpTo } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
+import { modelPlan, ownerOf } from '../lib/villa.mjs';
 
 const FREE_LOTS = 3;
 const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
@@ -14,12 +15,14 @@ const BUILD_MS = 5; // time per frame spent raising buildings
 // Distance from the camera to a chunk. Details are kept as far as the fog lets them be seen
 // and dropped a little further out, so going back and forth doesn't rebuild the same streets.
 // Stand-ins reach further: at the corners of a wide view the fog starts later.
-const DETAIL_IN = FOG_FAR, DETAIL_OUT = FOG_FAR + 100, STAND_IN = FOG_FAR * 1.35, STAND_OUT = FOG_FAR * 1.5;
+// Zoomed far out (the world view) the fog moves back with the camera: everything is still there,
+// as stand-ins, and only what is near enough gets its details.
+const DETAIL_IN = FOG_FAR, DETAIL_OUT = FOG_FAR + 100, STAND_IN = 1.35, STAND_OUT = 1.5; // stand-ins: times the fog's reach
 const GROW_MAX = 24; // more newcomers than this at once appear without the animation
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
 
-export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) {
+export function createCity(container, labelsEl, { onSelect, avoid = () => [], onZoom = () => {} }) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const r = new THREE.WebGLRenderer({ antialias: true });
   r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
@@ -89,6 +92,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     }
     return palettes.get(key);
   };
+  let villa = null; // owners (lower case) of your villa
   let P = null;
   const fin = (g, x, z, h, y = 0) => B(0.14, h, 0.6, P.conc, x, y, z, g);
 
@@ -227,9 +231,12 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
       tree(body, -7, 7); tree(body, 7, 7);
     }
 
-    const { x, z, angle } = lotAt(b.lot); g.rotation.y = angle;
+    const { x, z, angle } = spot(b); g.rotation.y = angle;
     return { top, ...bake(g, new THREE.Vector3(x, 0, z)) };
   }
+
+  // Where a building stands: its lot, or its spot in the villa's model.
+  const spot = (b) => b.place || lotAt(b.lot);
 
   // The plain volume of a building, shown until its details are ready.
   function massing(f) {
@@ -244,7 +251,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   // The same volume where it stands: what hides other buildings from view, and what gets tinted.
   function volume(l) {
     if (l.vol) return l.vol;
-    const f = form(l), { x, z, w, d, h } = massing(f), { angle } = lotAt(l.lot), c = Math.cos(angle), s = Math.sin(angle);
+    const f = form(l), { x, z, w, d, h } = massing(f), { angle } = spot(l), c = Math.cos(angle), s = Math.sin(angle);
     const at = (x) => ({ x: l.p.x + x * c + z * s, z: l.p.z - x * s + z * c });
     l.pin = at(f.kind === 'arranha' && f.shape === 'twin' ? -f.w * 0.3 - 0.2 : x); // labels point at the taller twin, not at the gap
     return (l.vol = { ...at(x), w, d, h, angle, c, s });
@@ -370,7 +377,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   function register(b) {
     const p = lotPos(b.lot), cx = Math.round(p.x / CHUNK), cz = Math.round(p.z / CHUNK), key = cx + ',' + cz;
     if (!chunks.has(key)) { const g = new THREE.Group(), stand = new THREE.Group(); world.add(g, stand); chunks.set(key, { g, stand, lots: [], stale: true, x: cx * CHUNK, z: cz * CHUNK }); }
-    const l = { ...b, p, chunk: chunks.get(key), scale: 1, grow: null, placed: false, parts: null, box: null, top: 4 };
+    const l = { ...b, data: b, p, chunk: chunks.get(key), scale: 1, grow: null, placed: false, parts: null, box: null, top: 4 };
     lots.set(b.name, l); maxLot = Math.max(maxLot, b.lot); return l;
   }
   const raise = (l) => { if (!l.parts) Object.assign(l, build(l)); return l; };
@@ -401,10 +408,11 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     streamDue = false;
     const eyes = fly ? [cam.position, fly.to] : [cam.position];
     for (const c of chunks.values()) {
-      const d = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK / 2))));
+      const flat = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK / 2))));
+      const d = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK / 2), e.y)));
       if (d > DETAIL_OUT && (c.g.children.length || queue.has(c))) { queue.delete(c); drop(c); }
       if (c.stale && d < DETAIL_IN) queue.add(c);
-      if (d > STAND_OUT) clearStand(c); else if (c.stale && d < STAND_IN && !c.stand.children.length) standIn(c);
+      if (flat > fogFar * STAND_OUT) clearStand(c); else if (c.stale && flat < fogFar * STAND_IN && !c.stand.children.length) standIn(c);
     }
   }
   // Give queued chunks their details a little per frame, starting where the camera is looking
@@ -427,17 +435,24 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     if (still || growing.size >= GROW_MAX) join(l);
     else { raise(l); l.grow = 0; l.scale = 0.01; l.placed = true; l.solo = new THREE.Group(); l.solo.scale.y = l.scale; assemble([l], l.solo); world.add(l.solo); growing.add(l); }
     refreshFree();
+    if (villa && villa.has(ownerOf(b.name))) drawVilla();
   }
   let framed = false;
   function setRepos(list) {
     const fresh = list.filter((b) => !lots.has(b.name)); fresh.forEach((b) => join(register(b)));
     if (fresh.length || !freeLots.length) refreshFree();
-    if (!framed && lots.size) { framed = true; target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + lotPos(maxLot).length() * 1.9); } }
+    if (!framed && lots.size) { framed = true; target.set(0, 0, 0); dist = distGoal = Math.min(300, 80 + lotPos(maxLot).length() * 1.9); }
+    if (villa) drawVilla(); }
 
   // ---------- camera ----------
   const target = new THREE.Vector3(0, 0, 0); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
-  const MIN_D = 14, MAX_D = 320;
-  const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
+  const MIN_D = 14, MAX_D = 1100, NEAR_D = 320, WORLD_D = 420;
+  let fogFar = FOG_FAR, far = false; // far: zoomed out to the world view
+  const fogFor = (d) => Math.max(FOG_FAR, d * 1.6 + 180);
+  const camUpdate = () => {
+    const f = fogFor(dist); if (f !== fogFar) { fogFar = f; sc.fog.near = FOG_NEAR * f / FOG_FAR; sc.fog.far = f; cam.far = f + 5; cam.updateProjectionMatrix(); streamDue = true; }
+    const nowFar = dist > WORLD_D; if (nowFar !== far) { far = nowFar; if (!model.on) { onZoom(far ? 'world' : 'near'); if (villa) drawVilla(); } }
+    const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
   const zoomTo = (d) => Math.min(MAX_D, Math.max(MIN_D, d));
   let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false; const shift = { x: 0, y: 0 };
@@ -506,9 +521,9 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   function under(e) {
     const rc = cv.getBoundingClientRect(); mv.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(mv, cam);
     const o = ray.ray.origin, boxes = [];
-    for (const l of lots.values()) if (l.box && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
+    for (const l of active().values()) if (l.box && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
     boxes.sort((a, b) => a[0] - b[0]);
-    let best = FOG_FAR, name = null;
+    let best = fogFar, name = null;
     for (const [d, l] of boxes) {
       if (d > best) break;
       if (!l.parts) { best = d; name = l.name; continue; } // still a stand-in: its box is all there is
@@ -517,7 +532,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
         const t = _hit.distanceTo(o); if (t < best) { best = t; name = l.name; }
       }
     }
-    return name && lots.get(name);
+    return name && active().get(name);
   }
   const pick = (e) => { const l = under(e); select(l ? l.name : null, true); };
   // Bring a building whole into the part of the screen nothing covers, seen from the side where the
@@ -526,7 +541,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     const b = volume(L), R = Math.hypot(b.w, b.d) / 2, to = new THREE.Vector3(b.x, L.top / 2, b.z), t = Math.tan(cam.fov * Math.PI / 360);
     const high = t * Math.max(0.2, (Hh - clear.top - clear.bottom) / Hh) * 0.86, wide = t * W / Hh * Math.max(0.2, (W - clear.left - clear.right) / W) * 0.8;
     const far = (p) => zoomTo(Math.max(34, (L.top / 2 * Math.cos(p) + R * Math.sin(p)) / high + L.top / 2 * Math.sin(p), R / wide + R));
-    const solids = [...lots.values()].filter((l) => l !== L && l.p.distanceTo(L.p) < MAX_D); solids.forEach(volume);
+    const solids = [...active().values()].filter((l) => l !== L && l.p.distanceTo(L.p) < NEAR_D); solids.forEach(volume);
     let best = Infinity, view = { yaw, pitch, d: 0 };
     for (const p of [Math.min(0.75, Math.max(0.4, pitch)), 0.6, 0.85, 1.05]) for (let k = -12; k < 12; k++) {
       const y = yaw + k * Math.PI / 12, d = far(p), side = R * 0.6; let cost = Math.abs(k) * 0.12 + Math.abs(p - 0.6);
@@ -555,10 +570,10 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   };
   const hoverMark = marker(0.3), selMark = marker(0.03);
   function mark(g, l) { g.visible = !!l; if (!l) return; const v = volume(l); g.position.set(v.x, v.h / 2 + 0.1, v.z); g.rotation.y = v.angle; g.scale.set(v.w + 1.2, v.h + 0.8, v.d + 1.2); }
-  function select(name, doFly) { sel = name && lots.get(name) || null; mark(selMark, sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
+  function select(name, doFly) { sel = name && active().get(name) || null; mark(selMark, sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
 
   function setNight(night) {
-    const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
+    const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR * fogFar / FOG_FAR, fogFar);
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
     shared.lit.emissiveIntensity = night ? 1.3 : 0;
     shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1); shared.stand.color.setScalar(night ? 0.55 : 1);
@@ -566,6 +581,75 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     redraw = true;
   }
   setNight(false);
+
+  // ---------- villa ----------
+  // Your villa: the buildings of the owners you are (you and your orgs). In the world they stay on
+  // their lots, wherever they landed, each marked in orange. The villa view is a scale model of
+  // them side by side, built apart from the city; no lot changes.
+  const inVilla = (l) => !!villa && villa.has(ownerOf(l.name));
+  const PAD = new THREE.PlaneGeometry(LOT + 3, LOT + 3).rotateX(-Math.PI / 2);
+  const padMat = new THREE.MeshBasicMaterial({ color: '#e2531f', transparent: true, opacity: 0.45, depthWrite: false });
+  let pads = null;
+  function drawVilla() {
+    if (pads) { world.remove(pads); pads.dispose(); pads = null; }
+    const mine = [...lots.values()].filter(inVilla);
+    if (mine.length) {
+      pads = new THREE.InstancedMesh(PAD, padMat, mine.length); pads.renderOrder = 1;
+      const k = far ? 3 : 1; // from far away a lot is a dot, so the marks grow
+      mine.forEach((l, i) => { const { x, z, angle } = lotAt(l.lot); pads.setMatrixAt(i, _m.compose(_p.set(x, 0.3, z), _q.setFromAxisAngle(UP, angle), _s.set(k, 1, k))); });
+      padMat.opacity = far ? 0.85 : 0.45;
+      world.add(pads);
+    }
+    if (model.on) buildModel();
+    labelsDue = true; changed();
+  }
+  function setVilla(owners) {
+    const next = owners && owners.length ? new Set(owners.map((o) => o.toLowerCase())) : null;
+    if ([...(next || [])].join() === [...(villa || [])].join()) return;
+    villa = next; drawVilla();
+    if (model.on && !model.lots.size) setModel(false);
+  }
+
+  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0 };
+  model.g.visible = false; sc.add(model.g);
+  const active = () => (model.on ? model.lots : lots);
+  function buildModel() {
+    model.g.children.forEach((o) => { o.geometry?.dispose(); }); model.g.clear(); model.lots.clear();
+    const mine = [...lots.values()].filter(inVilla).map((l) => l.data); if (!mine.length) return;
+    const { spots, blocks } = modelPlan(mine);
+    for (const b of mine) {
+      const place = spots.get(b.name), ml = { ...b, place, p: new THREE.Vector3(place.x, 0, place.z), scale: 1, parts: null, box: null, top: 4, placed: true };
+      model.lots.set(b.name, raise(ml));
+    }
+    assemble([...model.lots.values()], model.g);
+    // The ground: a pad for each owner's block, on a street that goes around them all.
+    let R = 0;
+    for (const k of blocks) {
+      const pad = new THREE.Mesh(new THREE.PlaneGeometry(k.w + 4, k.d + 4).rotateX(-Math.PI / 2), ground.pad.m); pad.position.set(k.x, 0.02, k.z); pad.receiveShadow = true; model.g.add(pad);
+      R = Math.max(R, Math.abs(k.x) + k.w / 2, k.d / 2);
+    }
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 60, 2 * R + 60).rotateX(-Math.PI / 2), ground.road.m); road.receiveShadow = true; model.g.add(road);
+    model.R = R; model.centre.set(0, 0, 0);
+  }
+  // Show the model (true) or the city (false). Returns false when the villa has no buildings.
+  function setModel(on) {
+    if (on) { buildModel(); if (!model.lots.size) return false; }
+    else { model.g.children.forEach((o) => { o.geometry?.dispose(); }); model.g.clear(); model.lots.clear(); }
+    select(null, false); point(null);
+    model.on = on; model.g.visible = on; world.visible = !on;
+    streamDue = true; changed();
+    if (on) flyView(model.centre.clone(), Math.min(WORLD_D - 20, Math.max(60, model.R * 2.4 + 40)), 0.78);
+    return true;
+  }
+  function flyView(to, d, p, y = yaw) {
+    focused = false; camUpdate();
+    if (still) { target.copy(to); dist = distGoal = d; pitch = p; yaw = y; return; }
+    fly = { from: target.clone(), to, d0: dist, d1: d, y0: yaw, y1: y, p0: pitch, p1: p, t: 0 };
+  }
+  function flyWorld() {
+    let R = 100; for (const l of lots.values()) R = Math.max(R, l.p.length());
+    flyView(new THREE.Vector3(0, 0, 0), Math.min(MAX_D, Math.max(WORLD_D + 40, R * 1.5 + 120)), 1.1);
+  }
 
   // ---------- loop ----------
   let W = 1, Hh = 1;
@@ -602,11 +686,11 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   const labels = new Map(), spare = [], HEIGHTS = [1, 0.85, 0.7, 0.55, 0.4, 0.25];
   function chooseLabels() {
     const near = [], solids = [], taken = avoid().map((q) => [q.left, q.top, q.right, q.bottom, 6, 4]), keep = new Set();
-    for (const l of lots.values()) {
+    for (const l of active().values()) {
       const d = cam.position.distanceTo(l.p); if (l !== hover && l !== sel && (d > LABEL_DIST + l.top || (!l.box && !growing.has(l)))) continue;
       volume(l); solids.push(l);
       // Near and tall first. The ones already labelled have an edge, so labels don't flicker.
-      near.push([l === hover ? -2 : l === sel ? -1 : (d / Math.sqrt(l.top)) * (labels.has(l) ? 0.7 : 1), l]);
+      near.push([l === hover ? -2 : l === sel ? -1 : (d / Math.sqrt(l.top)) * (labels.has(l) ? 0.7 : 1) * (inVilla(l) ? 0.3 : 1), l]);
     }
     near.sort((a, b) => a[0] - b[0]);
     const fits = (l, y, half, force) => {
@@ -654,9 +738,9 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     if (shift.x !== sx || shift.y !== sy) { const k = still || Math.hypot(sx - shift.x, sy - shift.y) < 0.5 ? 1 : 1 - Math.exp(-dt * 6); shift.x += (sx - shift.x) * k; shift.y += (sy - shift.y) * k; lens(); }
     const seen = [target.x, target.y, target.z, yaw, pitch, dist, shift.x, shift.y].join();
     if (seen !== view) { view = seen; redraw = labelsDue = streamDue = true; camUpdate(); cam.updateMatrixWorld(); }
-    if (streamDue) stream();
+    if (streamDue && !model.on) stream();
     if (pointer && !drag && !fly) { const e = pointer; pointer = null; point(under(e)); }
-    if (queue.size) work();
+    if (queue.size && !model.on) work();
     if (redraw) {
       sun.position.set(target.x - 50, 200, target.z + 40); sun.target.position.copy(target);
       const at = target.toArray().join(); if (at !== shadowAt) { shadowAt = at; r.shadowMap.needsUpdate = true; }
@@ -671,7 +755,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   raf = requestAnimationFrame(loop);
 
   return {
-    setRepos, add: (b) => add(b, true), select, setNight, setClear,
+    setRepos, add: (b) => add(b, true), select, setNight, setClear, setVilla, setModel, flyWorld,
     dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }
