@@ -46,6 +46,7 @@ export default function Home() {
   // The first visit of someone who isn't signed in starts on a welcome card: sign in, or just look around.
   const [welcome, setWelcome] = useState(false);
   const [find, setFind] = useState('');
+  const [more, setMore] = useState<Set<string>>(new Set()); // villa owners whose whole list is open
   const owners = useMemo(() => preview || me?.owners || (guess ? [guess] : []), [preview, me, guess]);
   // The controls hint goes away a few seconds after someone first moves the city, and stays away.
   const [hint, setHint] = useState(false);
@@ -118,6 +119,7 @@ export default function Home() {
     return () => { stop(); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
   }, [say]);
 
+  useEffect(() => { document.body.classList.toggle('welcoming', welcome); }, [welcome]);
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
 
   useEffect(() => {
@@ -270,10 +272,15 @@ export default function Home() {
             <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
             <span className="name">RepoVille</span>
           </b>
-          <span className="count mono small muted">{repos.length} {repos.length === 1 ? 'repo' : 'repos'} in the city</span>
+          {loaded && !welcome && (
+            <div className="seg inbar" role="group" aria-label="View">
+              <button aria-pressed={view === 'villa'} onClick={() => goVilla()}>My villa</button>
+              <button aria-pressed={view === 'world'} onClick={goWorld}>World</button>
+            </div>
+          )}
         </div>
 
-        <form className="hud search" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
+        {!welcome && <form className="hud search" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
           <label htmlFor="q" className="sr">Search the city or paste a public repo URL</label>
           <input
             id="q" ref={input} value={q} role="combobox" aria-expanded={showList} aria-controls="results" aria-autocomplete="list"
@@ -297,9 +304,9 @@ export default function Home() {
               {!options.length && <li className="none small muted">No repo in the city matches. Paste a GitHub URL to build one.</li>}
             </ul>
           )}
-        </form>
+        </form>}
 
-        <div className="hud right">
+        {!welcome && <div className="hud right">
           {me?.user ? (
             <button className="btn who" onClick={signOut} title="Sign out">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -313,7 +320,7 @@ export default function Home() {
               {night ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></> : <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />}
             </svg>
           </button>
-        </div>
+        </div>}
       </header>
 
       {asking && (
@@ -359,7 +366,8 @@ export default function Home() {
 
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
-      {loaded && (
+      {welcome && <div className="dim" aria-hidden="true" />}
+      {loaded && !welcome && (
         <div className="hud zoomseg" role="group" aria-label="View">
           <button aria-pressed={view === 'villa'} onClick={() => goVilla()}>My villa</button>
           <button aria-pressed={view === 'world'} onClick={goWorld}>World</button>
@@ -371,7 +379,8 @@ export default function Home() {
           {byOwner.map((g) => (
             <div key={g.owner} className="group">
               <p className="small owner"><b>{g.owner}</b></p>
-              <ul>{g.repos.map((r) => <li key={r.name}><button className="lb" style={{ position: 'static' }} onClick={() => go(r.name)}>{r.displayName.split('/')[1]}</button></li>)}</ul>
+              <ul>{(more.has(g.owner) ? g.repos : g.repos.slice(0, 6)).map((r) => <li key={r.name}><button className={'row mono' + (sel === r.name ? ' on' : '')} onClick={() => go(r.name)}>{r.displayName.split('/')[1]}</button></li>)}</ul>
+              {g.repos.length > 6 && !more.has(g.owner) && <button className="more small muted" onClick={() => setMore((m) => new Set(m).add(g.owner))}>+ {g.repos.length - 6} more</button>}
             </div>
           ))}
           {!mine.length && <p className="small muted">{me?.user ? 'Nothing here yet. Pick the repos that become your buildings.' : 'None of these owners has a building yet.'}</p>}
@@ -423,7 +432,7 @@ export default function Home() {
         </aside>
       )}
 
-      {hint && <>
+      {hint && !welcome && <>
       <div className="hud keys mouse"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
       <div className="hud keys touch">drag to turn · two fingers to zoom and move</div>
       </>}
