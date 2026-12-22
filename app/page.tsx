@@ -30,6 +30,21 @@ export default function Home() {
   const [mini, setMini] = useState(false); // details hidden: the building stays selected, and so does the choice
   const panel = useRef<HTMLElement>(null);
   const [noGl, setNoGl] = useState(false);
+  // The controls hint goes away a few seconds after someone first moves the city, and stays away.
+  const [hint, setHint] = useState(false);
+  useEffect(() => {
+    if (localStorage.getItem('rv-hint') === 'seen') return;
+    setHint(true);
+    let timer = 0;
+    const used = (e: Event) => {
+      if (e instanceof KeyboardEvent && (e.target as HTMLElement).tagName === 'INPUT') return;
+      if (e.type === 'pointerdown' && (e.target as HTMLElement).tagName !== 'CANVAS') return;
+      off(); timer = window.setTimeout(() => { setHint(false); localStorage.setItem('rv-hint', 'seen'); }, 5000);
+    };
+    const kinds = ['pointerdown', 'wheel', 'keydown'], off = () => kinds.forEach((k) => window.removeEventListener(k, used));
+    kinds.forEach((k) => window.addEventListener(k, used, { passive: true }));
+    return () => { off(); window.clearTimeout(timer); };
+  }, []);
   const toastTimer = useRef(0);
 
   const say = useCallback((text: string, err = false) => {
@@ -241,7 +256,7 @@ export default function Home() {
           <div className="head">
             <div>
               <p className="ov">{TYPES[s.kind]} · lot {s.lot + 1}</p>
-              <h2>{s.displayName}</h2>
+              <h2>{s.displayName.split('/').map((part, i, all) => <span key={i}>{part}{i < all.length - 1 ? '/' : ''}</span>)}</h2>
             </div>
             <button className="btn icon" aria-expanded={!mini} aria-label={mini ? 'Show details' : 'Hide details'} title={mini ? 'Show details' : 'Hide details'} onClick={() => setMini(!mini)}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={mini ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
@@ -258,8 +273,10 @@ export default function Home() {
         </aside>
       )}
 
+      {hint && <>
       <div className="hud keys mouse"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
       <div className="hud keys touch">drag to turn · two fingers to zoom and move</div>
+      </>}
     </>
   );
 }
