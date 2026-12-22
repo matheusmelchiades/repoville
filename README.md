@@ -62,7 +62,7 @@ The screens follow the design "Login e visões":
 3. **Pick the buildings (step 2 of 2).** Each repo shows its language and the building it becomes (`/api/me/preview` reads it without building it).
 4. **World.** The city's numbers and the search: an owner opens their villa, `owner/repo` flies to the building, and a repo URL not in the city builds it. Plus *Back to my villa*.
 
-While the welcome card is up there is nothing else on screen but the name and day/night, and the city turns slowly behind it.
+While the welcome card is up there is nothing else on screen but the name and day/night, and behind it the camera cruises low over the streets, rising over any tower in its way.
 
 To set it up: GitHub → Settings → Developer settings → GitHub Apps → New.
 - Callback URL: `https://<your site>/api/auth/callback`. Tick *Request user authorization (OAuth) during installation*.

@@ -142,5 +142,5 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .zoomseg { display:none }
 /* While the welcome card is up, the city stays behind a light veil, with nothing else on it. */
 .dim { position:fixed; inset:0; z-index:4; background:rgba(21,23,25,.18); pointer-events:none }
-.welcoming .labels { display:none }
+.labels.off { display:none }
 @media (max-width:720px) { .brand .inbar { display:none } .zoomseg { display:flex } .welcoming .bar { grid-template-columns:auto; right:auto; height:auto } .welcoming .brand .name { display:inline } }

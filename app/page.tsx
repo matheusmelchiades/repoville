@@ -123,7 +123,7 @@ export default function Home() {
   useEffect(() => {
     if (!loaded) return;
     city.current?.setSpin(welcome);
-    if (welcome) { city.current?.flyWorld(); setView('world'); }
+    if (welcome) setView('world');
   }, [welcome, loaded]);
   // With no villa to open, the page starts on the World.
   useEffect(() => { if (loaded && me && !welcome) setView((v) => v || 'world'); }, [loaded, me, welcome]);
@@ -265,7 +265,7 @@ export default function Home() {
   return (
     <>
       <div className="stage" ref={stage} />
-      <div className="labels" ref={labels} />
+      <div className={'labels' + (me && !welcome ? '' : ' off')} ref={labels} />
 
       <header className="bar">
         <div className="hud brand">
@@ -273,7 +273,7 @@ export default function Home() {
             <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
             <span className="name">RepoVille</span>
           </b>
-          {loaded && !welcome && (
+          {loaded && me && !welcome && (
             <div className="seg inbar" role="group" aria-label="View">
               <button aria-pressed={view === 'villa'} onClick={() => goVilla()}>My villa</button>
               <button aria-pressed={view === 'world'} onClick={goWorld}>World</button>
@@ -320,7 +320,7 @@ export default function Home() {
         </section>
       )}
 
-      {view === 'world' && !welcome && (
+      {view === 'world' && me && !welcome && (
         <aside className={'hud world' + (s ? ' busy' : '')} aria-label="World">
           <p className="ov">World</p>
           <div className="nums">
@@ -362,7 +362,7 @@ export default function Home() {
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
       {welcome && <div className="dim" aria-hidden="true" />}
-      {loaded && !welcome && (
+      {loaded && me && !welcome && (
         <div className="hud zoomseg" role="group" aria-label="View">
           <button aria-pressed={view === 'villa'} onClick={() => goVilla()}>My villa</button>
           <button aria-pressed={view === 'world'} onClick={goWorld}>World</button>
@@ -427,7 +427,7 @@ export default function Home() {
         </aside>
       )}
 
-      {hint && !welcome && <>
+      {hint && me && !welcome && <>
       <div className="hud keys mouse"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
       <div className="hud keys touch">drag to turn · two fingers to zoom and move</div>
       </>}
