@@ -32,6 +32,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 @media (hover:hover) { .icon:hover { background:var(--sunken) } }
 .panel { right:16px; bottom:16px; width:360px; max-width:calc(100% - 32px); padding:18px; display:flex; flex-direction:column; gap:10px; max-height:calc(100% - 110px); overflow:auto }
 .panel h2 { margin:0; font:600 19px var(--font-mono), monospace; overflow-wrap:anywhere }
+.panel h2 span { display:inline-block; max-width:100% } /* long names break between owner and repo first */
 .panel p { margin:0 } .muted { color:var(--muted) } .small { font-size:13px }
 .tags { display:flex; flex-wrap:wrap; gap:6px } .tags span { font:400 12px var(--font-mono), monospace; background:var(--sunken); padding:2px 8px; border-radius:2px }
 .note { border:1px solid var(--line); border-left:3px solid var(--line-strong); padding:8px 12px; font-size:13px }
