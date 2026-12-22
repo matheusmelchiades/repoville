@@ -4,6 +4,7 @@ import { createCity } from '@/components/cityEngine';
 import { TYPES, KIND_TEXT, parseRepo } from '@/lib/classify.mjs';
 import { searchRepos, warmSearch } from '@/lib/search.mjs';
 import { fetchText, watchRepos } from '@/lib/live';
+import { ownerOf } from '@/lib/neighborhood.mjs';
 import type { Building } from '@/lib/store';
 
 type City = ReturnType<typeof createCity>;
@@ -30,6 +31,11 @@ export default function Home() {
   const [mini, setMini] = useState(false); // details hidden: the building stays selected, and so does the choice
   const panel = useRef<HTMLElement>(null);
   const [noGl, setNoGl] = useState(false);
+  // The neighborhood on show, and the GitHub user who said it is theirs (kept in this browser only).
+  const [hood, setHood] = useState<string | null>(null);
+  const [me, setMe] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => setMe(localStorage.getItem('rv-me')), []);
   // The controls hint goes away a few seconds after someone first moves the city, and stays away.
   const [hint, setHint] = useState(false);
   useEffect(() => {
@@ -94,7 +100,7 @@ export default function Home() {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if (e.key === '/') { e.preventDefault(); input.current?.focus(); }
       if (e.key === 'n' || e.key === 'N') setNight((n) => !n);
-      if (e.key === 'Escape') { c?.select(null, false); setSel(null); }
+      if (e.key === 'Escape') { c?.select(null, false); setSel((s) => { if (!s) { c?.setOwner(null); setHood(null); setAsking(false); } return null; }); }
     };
     window.addEventListener('keydown', keys);
     return () => { stop(); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
@@ -112,6 +118,17 @@ export default function Home() {
     fetchText(version).then(setText).catch(() => { textFor.current = 0; });
   }, [wantsText, version, repos]);
   useEffect(() => warmSearch(repos), [repos]);
+
+  const showHood = useCallback((owner: string) => {
+    const o = owner.trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?github\.com\//i, '').split('/')[0].toLowerCase();
+    if (!o) return;
+    setAsking(false);
+    const n = city.current ? city.current.setOwner(o) : repos.filter((r) => ownerOf(r.name) === o).length;
+    if (!n) { city.current?.setOwner(null); setHood(null); say(`No repos from ${o} in the city yet. Paste one of them to start the neighborhood.`, true); return; }
+    setHood(o);
+  }, [repos, say]);
+  const hoodCount = useMemo(() => (hood ? repos.filter((r) => ownerOf(r.name) === hood).length : 0), [hood, repos]);
+  const closeHood = () => { city.current?.setOwner(null); setHood(null); };
 
   const parsed = parseRepo(q);
   const options: Option[] = useMemo(() => {
@@ -225,6 +242,10 @@ export default function Home() {
         </form>
 
         <div className="hud right">
+          <button className="btn icon" aria-label="My neighborhood" title="My neighborhood" aria-pressed={!!hood && hood === me} aria-expanded={asking}
+            onClick={() => { if (hood && hood === me) closeHood(); else if (me) showHood(me); else setAsking(!asking); }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V10l4-3 4 3v11M13 21v-8h6v8M8 13h2M8 17h2" /></svg>
+          </button>
           <button className="btn icon" aria-label="Night mode" title={night ? 'Switch to day (N)' : 'Switch to night (N)'} aria-pressed={night} onClick={() => setNight(!night)}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               {night ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></> : <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />}
@@ -232,6 +253,27 @@ export default function Home() {
           </button>
         </div>
       </header>
+
+      {asking && (
+        <form className="hud ask" onSubmit={(e) => { e.preventDefault(); const v = (new FormData(e.currentTarget).get('me') as string || '').trim().replace(/^@/, '').toLowerCase(); if (!v) return; localStorage.setItem('rv-me', v); setMe(v); showHood(v); }}>
+          <label htmlFor="me" className="small"><b>Your GitHub user</b></label>
+          <div className="row">
+            <input id="me" name="me" className="mono" autoFocus defaultValue={me || ''} placeholder="octocat" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+            <button className="btn pri">Show</button>
+          </div>
+          <p className="small muted">Your public repos, side by side. Saved in this browser only.</p>
+        </form>
+      )}
+
+      {hood && (
+        <div className="hud hoodbar" role="status">
+          <span className="small"><b className="mono">{hood}</b>{"'s neighborhood · "}{hoodCount} {hoodCount === 1 ? 'repo' : 'repos'}</span>
+          {hood === me && <button className="btn link small" onClick={() => setAsking(true)}>Not you?</button>}
+          <button className="btn icon" aria-label="Close the neighborhood" title="Close (Esc)" onClick={closeHood}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+      )}
 
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
@@ -267,7 +309,10 @@ export default function Home() {
           <p className="mono small muted">{[s.language, `${s.stars.toLocaleString('en-US')} ★`, `${s.forks.toLocaleString('en-US')} forks`].filter(Boolean).join(' · ')}</p>
           <p className="small"><b>Why a {TYPES[s.kind].toLowerCase()}:</b> {KIND_TEXT[s.kind].toLowerCase()}.</p>
           <div className="tags">{s.reasons.map((r) => <span key={r}>{r}</span>)}</div>
-          <a className="btn" href={s.url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
+          <div className="row">
+            <a className="btn" href={s.url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
+            {hood !== ownerOf(s.name) && <button className="btn" onClick={() => showHood(s.name)}>Neighborhood</button>}
+          </div>
           <p className="note">Security comes later: only the owner will see the building&apos;s real state.</p>
           </>}
         </aside>

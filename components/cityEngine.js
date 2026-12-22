@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { LOT, lotAt, piecesFor, piecesUpTo } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
+import { keeper, ownerOf } from '../lib/neighborhood.mjs';
 
 const FREE_LOTS = 3;
 const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
@@ -350,16 +351,20 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   const lots = new Map(); // name -> lot
   const freeLots = [], freeGeo = new THREE.PlaneGeometry(LOT, LOT);
   let maxLot = -1;
+  // Where the next repos with no neighborhood will go: the first free lots that no neighborhood keeps.
   function refreshFree() {
     freeLots.forEach((f) => { world.remove(f.mesh); f.lab.remove(); }); freeLots.length = 0;
-    let next = maxLot + 1;
+    const taken = new Set([...lots.values()].map((l) => l.lot)), kept = keeper([...lots.values()]);
+    let next = 0;
     for (let k = 0; k < FREE_LOTS; k++, next++) {
+      while (taken.has(next) || (next < maxLot && kept(next))) next++;
       const p = lotPos(next), m = new THREE.Mesh(freeGeo, shared.free);
       m.rotation.set(-Math.PI / 2, 0, lotAt(next).angle); m.position.set(p.x, 0.05, p.z); world.add(m);
       const lab = mkLabel('+ free lot', 'free'); lab.tabIndex = -1; lab.style.display = 'none'; lab.onclick = () => onSelect(null, 'free');
       freeLots.push({ mesh: m, lab, p, top: 0.5 });
     }
-    layout(next); changed();
+    layout(Math.max(next, maxLot + 1)); changed();
+    paintHood();
   }
 
   // Buildings live in square chunks of the map, whatever the angle of their street. Near the camera a chunk is a few meshes
@@ -557,6 +562,37 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   function mark(g, l) { g.visible = !!l; if (!l) return; const v = volume(l); g.position.set(v.x, v.h / 2 + 0.1, v.z); g.rotation.y = v.angle; g.scale.set(v.w + 1.2, v.h + 0.8, v.d + 1.2); }
   function select(name, doFly) { sel = name && lots.get(name) || null; mark(selMark, sel); if (sel) { raise(sel); if (doFly) flyTo(sel); } changed(); onSelect(sel ? sel.name : null); }
 
+  // A neighborhood: the repos of one owner, with the empty lots kept for it, marked on the ground.
+  const hood = { owner: null, g: new THREE.Group() }; sc.add(hood.g);
+  const PAD = new THREE.PlaneGeometry(LOT + 3, LOT + 3).rotateX(-Math.PI / 2);
+  const hoodMats = [0.38, 0.14].map((opacity) => new THREE.MeshBasicMaterial({ color: '#e2531f', transparent: true, opacity, depthWrite: false }));
+  const inHood = (l) => hood.owner !== null && ownerOf(l.name) === hood.owner;
+  function paintHood() {
+    hood.g.children.forEach((o) => o.dispose()); hood.g.clear(); labelsDue = true; changed();
+    if (!hood.owner) return [];
+    const mine = [...lots.values()].filter(inHood), kept = keeper([...lots.values()]), taken = new Set([...lots.values()].map((l) => l.lot)), room = [];
+    for (let k = 0; k < maxLot; k++) if (!taken.has(k) && kept(k) === hood.owner) room.push(k);
+    [mine.map((l) => l.lot), room].forEach((list, i) => {
+      if (!list.length) return;
+      const o = new THREE.InstancedMesh(PAD, hoodMats[i], list.length); o.renderOrder = 1;
+      list.forEach((k, j) => { const { x, z, angle } = lotAt(k); o.setMatrixAt(j, _m.compose(_p.set(x, 0.3, z), _q.setFromAxisAngle(UP, angle), _s.set(1, 1, 1))); });
+      hood.g.add(o);
+    });
+    return mine;
+  }
+  // Show an owner's neighborhood and fly over it. Returns how many repos it has.
+  function setOwner(owner) {
+    hood.owner = owner ? owner.toLowerCase() : null;
+    const mine = paintHood();
+    if (!mine.length) return 0;
+    const c = new THREE.Vector3(); mine.forEach((l) => c.add(l.p)); c.divideScalar(mine.length);
+    const R = Math.max(...mine.map((l) => l.p.distanceTo(c))) + LOT, d = zoomTo(R / Math.tan(cam.fov * Math.PI / 360) + 40);
+    focused = false;
+    if (still) { target.copy(c); dist = distGoal = d; pitch = Math.max(pitch, 0.8); }
+    else fly = { from: target.clone(), to: c, d0: dist, d1: d, y0: yaw, y1: yaw, p0: pitch, p1: Math.max(pitch, 0.8), t: 0 };
+    return mine.length;
+  }
+
   function setNight(night) {
     const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
@@ -606,7 +642,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
       const d = cam.position.distanceTo(l.p); if (l !== hover && l !== sel && (d > LABEL_DIST + l.top || (!l.box && !growing.has(l)))) continue;
       volume(l); solids.push(l);
       // Near and tall first. The ones already labelled have an edge, so labels don't flicker.
-      near.push([l === hover ? -2 : l === sel ? -1 : (d / Math.sqrt(l.top)) * (labels.has(l) ? 0.7 : 1), l]);
+      near.push([l === hover ? -2 : l === sel ? -1 : (d / Math.sqrt(l.top)) * (labels.has(l) ? 0.7 : 1) * (inHood(l) ? 0.2 : 1), l]);
     }
     near.sort((a, b) => a[0] - b[0]);
     const fits = (l, y, half, force) => {
@@ -671,7 +707,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   raf = requestAnimationFrame(loop);
 
   return {
-    setRepos, add: (b) => add(b, true), select, setNight, setClear,
+    setRepos, add: (b) => add(b, true), select, setNight, setClear, setOwner,
     dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }

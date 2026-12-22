@@ -1,6 +1,6 @@
 # RepoVille
 
-An open 3D city where every public GitHub repository becomes a building. Paste a repo URL: the server reads GitHub, picks a building type and raises it on the next free lot. Everyone in the city sees it appear in real time.
+An open 3D city where every public GitHub repository becomes a building. Paste a repo URL: the server reads GitHub, picks a building type and raises it on a free lot, next to the owner's other repos if there are any. Everyone in the city sees it appear in real time.
 
 ## Run it
 
@@ -43,6 +43,18 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 | Apartment block | 5+ contributors |
 | House | everything else: a solo project |
 
+## Neighborhoods
+
+The repos of one owner (a person or an organization) stand together in the shared city, with a few empty lots kept among them so the next ones can join. The house button in the top bar asks for a GitHub user (kept in that browser only), marks its repos and flies there; an open building has a Neighborhood button for its owner. This shows public repos only; it isn't a sign-in.
+
+A city made before neighborhoods has its repos scattered. To group a local city (`data/repos.json`, a copy is kept next to it):
+
+```bash
+node scripts/group-neighborhoods.mjs
+```
+
+It doesn't touch Firestore.
+
 ## Layout
 
 - `app/page.tsx`: the single page, with search, the building panel and day/night.
@@ -53,6 +65,7 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
 - `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
 - `lib/ping.ts`: server side of the push; writes `{ version, last }` to the Realtime Database.
+- `lib/neighborhood.mjs`: which lot a newcomer gets (near its owner's repos), and the one-time grouping. Pure and tested.
 - `lib/layout.mjs`: the city plan. Lot n always has the same spot, picked at random inside the area being built at the edge, in districts with their own angle, blocks of mixed sizes, diagonal avenues, parks and plazas. Pure and tested.
 - `lib/form.mjs`: turns a repo into its building (height, footprint, variants). Pure and tested.
 - `lib/live.ts`: keeps the city fresh: Realtime Database ping, with polling of the cached API as fallback.

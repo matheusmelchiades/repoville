@@ -9,5 +9,7 @@ export function createCity(
   select(name: string | null, fly: boolean): void;
   setClear(px: { top: number; right: number; bottom: number; left: number }): void;
   setNight(night: boolean): void;
+  /** Mark an owner's repos (null: none) and fly over them. Returns how many there are. */
+  setOwner(owner: string | null): number;
   dispose(): void;
 };

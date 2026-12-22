@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import type { RepoInfo } from './github';
 import { adminApp } from './admin';
+import { chooseLot, take } from './neighborhood.mjs';
 
 // Where the city lives. With FIREBASE_SERVICE_ACCOUNT set, buildings go to Firestore
 // (collection "repos") and every visitor sees the same city. Without it they go to
@@ -48,7 +49,10 @@ class FileStore implements Store {
       const all = await this.read();
       const old = all.find((b) => b.name === info.name);
       if (old) return old;
-      const b: Building = { ...info, lot: all.length ? Math.max(...all.map((x) => x.lot)) + 1 : 0 };
+      // Next to the owner's other repos, if any (lib/neighborhood.mjs).
+      const taken = new Set(all.map((x) => x.lot));
+      const end = all.reduce((e, x) => Math.max(e, x.lot + 1), 0);
+      const b: Building = { ...info, lot: chooseLot(info.name, all, (k) => taken.has(k), end) };
       all.push(b);
       await fs.mkdir(path.dirname(FILE), { recursive: true });
       await fs.writeFile(FILE, JSON.stringify(all, null, 2));
@@ -61,14 +65,15 @@ class FileStore implements Store {
 
 // Firestore layout, built so that reading the city costs the same whether it has 200
 // buildings or 20,000, and whether one person or a thousand are looking:
-//   meta/city          { nextLot, version, chunks }  one small doc, read on every refresh
+//   meta/city          { nextLot, holes, version, chunks }  one small doc, read on every refresh.
+//                      Lots below nextLot are taken, except the few `holes` (kept for a neighborhood).
 //   city/chunk_N       { buildings: Building[] }      lots N*CHUNK .. N*CHUNK+CHUNK-1
 //   repos/owner__repo  one doc per building, used only to stop duplicates
 // A refresh reads meta/city (1 read). Only when `version` moved does it read the chunks.
 const CHUNK = 400; // ~1 KB per building keeps each chunk well under Firestore's 1 MiB doc limit
 const chunkId = (lot: number) => `chunk_${String(Math.floor(lot / CHUNK)).padStart(4, '0')}`;
 
-type Meta = { nextLot?: number; version?: number; chunks?: number };
+type Meta = { nextLot?: number; holes?: number[]; version?: number; chunks?: number };
 
 class FirestoreStore implements Store {
   private db: import('firebase-admin/firestore').Firestore | null = null;
@@ -109,18 +114,21 @@ class FirestoreStore implements Store {
   async add(info: RepoInfo) {
     const db = await this.fs();
     const { FieldValue } = await import('firebase-admin/firestore');
-    await this.version(); // runs the one-time migration first if the city predates chunks
+    // Also runs the one-time migration first if the city predates chunks. The city only says where
+    // the owner's repos are, so a snapshot a few seconds old is fine; which lots are free comes from meta.
+    const { repos } = await this.city();
     const counter = db.collection('meta').doc('city');
     return db.runTransaction(async (tx) => {
       const ref = db.collection('repos').doc(info.name.replace('/', '__'));
       const [cur, meta] = await Promise.all([tx.get(ref), tx.get(counter)]);
       if (cur.exists) return cur.data() as Building;
       const m = (meta.data() || {}) as Meta;
-      const lot = m.nextLot || 0;
+      const end = m.nextLot || 0, holes = m.holes || [];
+      const lot = chooseLot(info.name, repos, (k) => k < end && !holes.includes(k), end);
       const b: Building = { ...info, lot };
       tx.set(ref, b);
       tx.set(db.collection('city').doc(chunkId(lot)), { buildings: FieldValue.arrayUnion(b) }, { merge: true });
-      tx.set(counter, { nextLot: lot + 1, version: (m.version || 0) + 1, chunks: Math.floor(lot / CHUNK) + 1 }, { merge: true });
+      tx.set(counter, { ...take(end, holes, lot), version: (m.version || 0) + 1, chunks: Math.max(m.chunks || 0, Math.floor(lot / CHUNK) + 1) }, { merge: true });
       return b;
     });
   }
