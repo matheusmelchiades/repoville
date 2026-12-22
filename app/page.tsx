@@ -43,6 +43,9 @@ export default function Home() {
   const [preview, setPreview] = useState<string[] | null>(null);
   const [view, setView] = useState<'villa' | 'world' | null>(null);
   const [picking, setPicking] = useState(false);
+  // The first visit of someone who isn't signed in starts on a welcome card: sign in, or just look around.
+  const [welcome, setWelcome] = useState(false);
+  const [find, setFind] = useState('');
   const owners = useMemo(() => preview || me?.owners || (guess ? [guess] : []), [preview, me, guess]);
   // The controls hint goes away a few seconds after someone first moves the city, and stays away.
   const [hint, setHint] = useState(false);
@@ -122,12 +125,15 @@ export default function Home() {
     if (as) setPreview(as.split(',').map((o) => o.trim().toLowerCase()).filter(Boolean));
     fetch('/api/me').then((r) => r.json()).then((m: Me) => {
       setMe(m);
+      if (m.signIn && !m.user && !as && !after && localStorage.getItem('rv-welcome') !== 'seen') setWelcome(true);
       if (after === 'pick' && m.user) setPicking(true);
       if (after) history.replaceState(null, '', location.pathname + (as ? `?as=${as}` : ''));
     }).catch(() => setMe({ signIn: false }));
     if (params.get('signin') === 'failed') say("GitHub didn't sign you in. Try again.", true);
   }, [say]);
   useEffect(() => { city.current?.setVilla(owners.length ? owners : null); }, [owners, loaded]);
+  const byName = useMemo(() => new Map(list.map((r) => [r.name, r])), [list]);
+  const villas = useMemo(() => new Set(list.map((r) => ownerOf(r.name))).size, [list]);
   const mine = useMemo(() => list.filter((r) => owners.includes(ownerOf(r.name))), [list, owners]);
   // The first time the villa has buildings, go there.
   const wentHome = useRef(false);
@@ -145,6 +151,22 @@ export default function Home() {
   function goWorld() { setView('world'); city.current?.setModel(false); city.current?.flyWorld(); }
   // From the model to the building's real lot in the city.
   function onMap(name: string) { setView('world'); city.current?.setModel(false); go(name); }
+  function lookAround() { localStorage.setItem('rv-welcome', 'seen'); setWelcome(false); }
+  // World: find someone's villa by owner, or a building by owner/repo.
+  function findIn(e: React.FormEvent) {
+    e.preventDefault();
+    const v = find.trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\/+$/, '').toLowerCase();
+    if (!v) return;
+    if (v.includes('/')) {
+      const name = parseRepo(v);
+      if (name && byName.has(name)) { go(name); setFind(''); return; }
+      say(`${v} isn't in the city yet. Paste its URL in the search to build it.`, true); return;
+    }
+    if (!list.some((r) => ownerOf(r.name) === v)) { say(`No buildings from ${v} in the city yet.`, true); return; }
+    setPreview([v]); setFind('');
+    history.replaceState(null, '', `${location.pathname}?as=${encodeURIComponent(v)}`);
+    setTimeout(() => goVilla([v]), 0);
+  }
   async function signOut() { await fetch('/api/auth/logout', { method: 'POST' }); location.reload(); }
   function built(list: Building[]) {
     for (const b of list) if (!known.current?.has(b.name)) { known.current?.add(b.name); city.current?.add(b); }
@@ -305,6 +327,36 @@ export default function Home() {
         </form>
       )}
 
+      {welcome && (
+        <section className="hud welcome" aria-labelledby="welcome-title">
+          <p className="ov">A city of public repos</p>
+          <h2 id="welcome-title">Your repos, as a city.</h2>
+          <p className="muted">Anyone can walk the world. Sign in to build your villa from your repos and your orgs, and to see what only the owner sees.</p>
+          <a className="btn pri" href="/api/auth/login" onClick={() => localStorage.setItem('rv-welcome', 'seen')}>Continue with GitHub</a>
+          <button className="btn" onClick={lookAround}>Just look around</button>
+          <p className="small muted fine">Read-only. RepoVille never writes to your code, and never shows a flaw to anyone but you.</p>
+        </section>
+      )}
+
+      {view === 'world' && !s && !welcome && (
+        <aside className="hud world" aria-label="World">
+          <p className="ov">World</p>
+          <div className="nums">
+            <div><b className="mono">{list.length.toLocaleString('en-US')}</b><span className="small muted">{list.length === 1 ? 'building' : 'buildings'}</span></div>
+            <div><b className="mono">{villas.toLocaleString('en-US')}</b><span className="small muted">{villas === 1 ? 'villa' : 'villas'}</span></div>
+          </div>
+          <p className="small muted">Facades and reputation only. Nobody sees a flaw here, not even yours.</p>
+          <form onSubmit={findIn} autoComplete="off">
+            <label htmlFor="find" className="ov">Find a villa or repo</label>
+            <div className="row">
+              <input id="find" className="mono" value={find} onChange={(e) => setFind(e.target.value)} placeholder="owner or owner/repo" autoCapitalize="none" spellCheck={false} />
+              <button className="btn">Go</button>
+            </div>
+          </form>
+        </aside>
+      )}
+      {view === 'world' && mine.length > 0 && <button className="hud btn back" onClick={() => goVilla()}>Back to my villa</button>}
+
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
       {loaded && (
@@ -328,7 +380,7 @@ export default function Home() {
           <p className="note">A model of your buildings side by side. In the city they stay on their own lots; open one and pick “See on the map”.</p>
         </aside>
       )}
-      {picking && me?.user && <VillaPicker installUrl={me.installUrl!} inCity={new Set(list.map((r) => r.name))} onClose={() => setPicking(false)} onBuilt={built} />}
+      {picking && me?.user && <VillaPicker installUrl={me.installUrl!} inCity={byName} onClose={() => setPicking(false)} onBuilt={built} />}
 
       {noGl && (
         <div className="hud nogl">

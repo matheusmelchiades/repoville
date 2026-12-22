@@ -63,7 +63,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 @media (max-width:720px) {
   .bar { top:12px; left:12px; right:12px; grid-template-columns:auto 1fr auto; gap:0; background:var(--raised); border:1px solid var(--line); border-radius:4px; pointer-events:auto }
   .bar > .hud { position:static; border:0; background:none }
-  .brand { padding:0 4px 0 12px } .name, .count, .btn.idle { display:none }
+  .brand { padding:0 4px 0 12px } .brand .name, .count, .btn.idle { display:none }
   .right { padding-left:0 }
   .keys.mouse, .keys.touch { display:none }
   .panel { width:auto; left:12px; right:12px; bottom:12px; max-width:none }
@@ -83,7 +83,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .villa p { margin:0 }
 .who { gap:8px; padding:0 10px; border-color:transparent } .who img { border-radius:50% }
 .scrim { position:fixed; inset:0; z-index:20; background:rgba(21,23,25,.5); display:grid; place-items:center; padding:16px }
-.picker { position:relative; width:620px; max-width:100%; max-height:calc(100vh - 32px); padding:20px; display:flex; flex-direction:column; gap:12px }
+.picker { position:relative; width:min(620px, calc(100vw - 32px)); box-sizing:border-box; max-height:calc(100vh - 32px); padding:20px; display:flex; flex-direction:column; gap:12px }
 .picker h2 { margin:0; font:700 22px var(--font-display), sans-serif }
 .seg { display:flex; flex-wrap:wrap }
 .pick { list-style:none; margin:0; padding:0; overflow:auto; border-top:1px solid var(--line) }
@@ -96,3 +96,36 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .note.err { border-left-color:var(--action) }
 @media (max-width:720px) { .zoomseg { top:auto; bottom:16px; left:16px } .villa { top:auto; bottom:76px; max-height:30vh; width:auto; right:16px } .villa .note { display:none } }
 .villa .owner { margin:0 }
+/* Welcome: the first visit of someone signed out. */
+.welcome { left:16px; top:142px; width:400px; max-width:calc(100% - 32px); box-sizing:border-box; padding:30px; display:flex; flex-direction:column; gap:16px; z-index:8 }
+.welcome h2 { margin:0; font:700 32px/1.1 var(--font-display), sans-serif; letter-spacing:-.02em }
+.welcome p { margin:0 } .welcome .btn { width:100% }
+.welcome .fine { border-top:1px solid var(--line); padding-top:12px }
+/* Picker, step 1: where the villa comes from. */
+.where { list-style:none; margin:0; padding:0 }
+.where li { display:flex; align-items:center; gap:14px; padding:14px 0; border-top:1px solid var(--line) }
+.where li > div { flex:1; min-width:0; display:flex; flex-direction:column }
+.where b { font-weight:600; overflow-wrap:anywhere }
+.where .av { width:36px; height:36px; flex:none; border-radius:2px; background:var(--sunken); border:1px solid var(--line) }
+.where .av.me { border-radius:50% }
+.picker .note b { font-weight:700 }
+/* Picker, step 2: each repo shows its language and the building it becomes. */
+.pick label { grid-template-columns:20px minmax(0,1fr) 90px 170px }
+.pick .name { overflow-wrap:anywhere; font-weight:600 }
+.pick .tag { font:600 10px var(--font-mono), monospace; letter-spacing:.1em; text-transform:uppercase; border:1px solid var(--line-strong); padding:1px 6px; margin-left:6px; color:var(--muted) }
+.foot .grow { flex:1; margin:0 }
+/* World: the city's numbers and a way to find a villa. */
+.world { right:16px; top:84px; width:260px; box-sizing:border-box; padding:16px; display:flex; flex-direction:column; gap:10px }
+.world p { margin:0 }
+.world .nums { display:flex; gap:18px } .world .nums div { display:flex; flex-direction:column }
+.world .nums b { font-size:22px; font-weight:700 }
+.world form { display:flex; flex-direction:column; gap:6px } .world .row { display:flex; gap:6px } .world .btn { flex:none; padding:0 14px }
+.world input { flex:1; min-width:0; min-height:44px; border:1px solid var(--line-strong); border-radius:2px; padding:0 10px; font-size:15px; background:var(--raised); color:var(--ink) }
+.back { left:16px; bottom:16px; z-index:6 }
+@media (max-width:720px) {
+  .welcome { left:12px; right:12px; top:auto; bottom:12px; width:auto; max-width:none; padding:20px; gap:12px }
+  .welcome h2 { font-size:26px }
+  .pick label { grid-template-columns:20px minmax(0,1fr); row-gap:2px }
+  .pick .lang { display:none } .pick .name { grid-column:2; grid-row:1 } .pick .kind { grid-column:2; grid-row:2 } .pick input { grid-row:1 / 3 }
+  .world { left:12px; right:12px; top:auto; bottom:76px; width:auto; padding:12px; gap:8px } .world > p.small { display:none }
+  .back { display:none } }
