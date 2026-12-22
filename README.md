@@ -18,6 +18,8 @@ npm test                     # building rules, URL parsing and search
 | `GITHUB_TOKEN` | Optional. Without it GitHub allows 60 calls an hour per IP, and each new repo uses 3. A fine-grained token with read-only access to public repositories raises that to 5,000. |
 | `FIREBASE_DATABASE_URL` | Optional. Realtime Database URL (`https://<project>-default-rtdb.firebaseio.com`). With it, the server pings open tabs when a repo is added. |
 | `NEXT_PUBLIC_FIREBASE_CONFIG` | Optional. Firebase web config JSON on one line, including `databaseURL`. With it, tabs get new buildings within a second; without it they poll every 30 s. |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` | Optional. A GitHub App for "Sign in with GitHub" (see below). Without them the sign-in button is hidden. |
+| `SESSION_SECRET` | Required with sign-in. 32+ random characters; encrypts the session cookie. `openssl rand -hex 32`. |
 | `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (`meta/city`, chunked snapshots in `city`, and `repos` for duplicates). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
 
 Publish `firestore.rules` (Firestore) and `database.rules.json` (Realtime Database). Browsers may only read the `/city` ping node; the server writes with the Admin SDK.
@@ -43,6 +45,22 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 | Apartment block | 5+ contributors |
 | House | everything else: a solo project |
 
+## My villa and World
+
+A lot, once given, never changes: like a deed, it keeps its repo and its place. So your repos stand wherever they landed, in the order they arrived, and the city has no empty lots kept for anyone.
+
+**My villa** is a view: a scale model of your buildings and your orgs', side by side (one block per owner, the biggest repo in the middle), built apart from the city. Open a building there and *See on the map* flies to its real lot. **World** is the whole city from above, as everyone sees it, with your buildings marked in orange; zooming far out gets there too.
+
+Whose villa it is comes from, in order: sign-in, `?as=owner1,owner2` in the URL (a preview, no sign-in), or a GitHub user typed once and kept in the browser.
+
+**Sign in with GitHub** uses a GitHub App with read-only access. Installing it is where you pick the account or org and which repos to share; GitHub decides who may (org owners install, members can only ask). Then *Add repos* lists what you shared and builds the public ones you pick. Private repos stay out of the city.
+
+To set it up: GitHub → Settings → Developer settings → GitHub Apps → New.
+- Callback URL: `https://<your site>/api/auth/callback`. Tick *Request user authorization (OAuth) during installation*.
+- Setup URL: the same callback, with *Redirect on update*.
+- Permissions: Repository → Metadata: read-only. Nothing else. No webhook.
+- Then set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` (generate one), `GITHUB_APP_SLUG` (from the app's URL) and `SESSION_SECRET`.
+
 ## Layout
 
 - `app/page.tsx`: the single page, with search, the building panel and day/night.
@@ -53,6 +71,7 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 - `lib/github.ts`: reads the repo, its contributors, root files and dependencies.
 - `lib/store.ts`: Firestore or a local file, with race-free lot numbers.
 - `lib/ping.ts`: server side of the push; writes `{ version, last }` to the Realtime Database.
+- `lib/villa.mjs`: the scale model of a villa (where each building stands in it). Pure and tested.
 - `lib/layout.mjs`: the city plan. Lot n always has the same spot, picked at random inside the area being built at the edge, in districts with their own angle, blocks of mixed sizes, diagonal avenues, parks and plazas. Pure and tested.
 - `lib/form.mjs`: turns a repo into its building (height, footprint, variants). Pure and tested.
 - `lib/live.ts`: keeps the city fresh: Realtime Database ping, with polling of the cached API as fallback.
@@ -60,4 +79,4 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 
 ## Not there yet
 
-Owner login, the security layer and vulnerability checks (OSV). The security game is still open on purpose.
+The security layer and vulnerability checks (OSV); real state only for the signed-in owner. The security game is still open on purpose.
