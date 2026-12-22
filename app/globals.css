@@ -45,7 +45,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .ask { right:16px; top:84px; width:320px; max-width:calc(100% - 32px); padding:14px; display:flex; flex-direction:column; gap:8px; z-index:7 }
 .ask p { margin:0 } .ask input { flex:1; min-height:44px; border:1px solid var(--line-strong); border-radius:2px; padding:0 12px; font-size:16px; background:var(--raised); color:var(--ink) }
 .ask .btn { flex:none }
-.hoodbar { left:16px; top:84px; display:flex; align-items:center; gap:4px; padding:2px 2px 2px 14px; border-left:3px solid var(--action); max-width:calc(100% - 32px) }
+.hoodbar { left:16px; top:142px; display:flex; align-items:center; gap:4px; padding:2px 2px 2px 14px; border-left:3px solid var(--action); max-width:calc(100% - 32px) }
 .btn.link { border:0; min-height:40px; padding:0 8px; text-decoration:underline; color:var(--muted) }
 .empty { left:50%; top:50%; transform:translate(-50%,-50%); padding:24px; width:420px; max-width:calc(100% - 32px); text-align:center; display:flex; flex-direction:column; gap:8px }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0) }
@@ -69,8 +69,34 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
   .keys.mouse, .keys.touch { display:none }
   .panel { width:auto; left:12px; right:12px; bottom:12px; max-width:none }
   .toast { top:80px; width:max-content }
-  .ask { right:12px; top:80px } .hoodbar { left:12px; top:80px }
+  .ask { right:12px; top:80px } .hoodbar { left:12px; top:136px }
   .hoodbar ~ .toast { top:132px }
 }
 .head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px } .head > div { display:flex; flex-direction:column; gap:4px } .head .icon { flex:none; margin:-8px -8px 0 0 }
 .panel.mini { padding:12px 18px } .mini .head { align-items:center } .mini .icon { margin-top:0 }
+/* Villa: the view switch, your buildings, and picking repos */
+.zoomseg { left:16px; top:84px; display:flex; padding:4px; gap:0 }
+.zoomseg button, .seg button { min-height:40px; padding:0 14px; border:1px solid var(--line-strong); background:var(--raised); color:var(--ink); font:500 14px var(--font-display), sans-serif; cursor:pointer }
+.zoomseg button + button, .seg button + button { border-left:0 }
+.zoomseg button[aria-pressed="true"], .seg button[aria-pressed="true"] { background:var(--ink); color:var(--raised); border-color:var(--ink) }
+.zoomseg button:focus-visible, .seg button:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
+.villa { left:16px; top:142px; width:260px; max-height:calc(100% - 230px); overflow:auto; padding:14px; display:flex; flex-direction:column; gap:10px }
+.villa .group { display:flex; flex-direction:column; gap:4px }
+.villa ul { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:4px }
+.villa p { margin:0 }
+.who { gap:8px; padding:0 10px; border-color:transparent } .who img { border-radius:50% }
+.scrim { position:fixed; inset:0; z-index:20; background:rgba(21,23,25,.5); display:grid; place-items:center; padding:16px }
+.picker { position:relative; width:620px; max-width:100%; max-height:calc(100vh - 32px); padding:20px; display:flex; flex-direction:column; gap:12px }
+.picker h2 { margin:0; font:700 22px var(--font-display), sans-serif }
+.seg { display:flex; flex-wrap:wrap }
+.pick { list-style:none; margin:0; padding:0; overflow:auto; border-top:1px solid var(--line) }
+.pick li { border-bottom:1px solid var(--line) }
+.pick label { display:grid; grid-template-columns:20px 1fr auto; align-items:center; gap:10px; padding:10px 2px; cursor:pointer }
+.pick label.off { cursor:default; color:var(--muted) }
+.pick input { width:18px; height:18px; accent-color:var(--ink); margin:0 }
+.foot { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.foot a { color:var(--danger) }
+.note.err { border-left-color:var(--action) }
+@media (max-width:720px) { .zoomseg { top:auto; bottom:16px; left:16px } .villa { top:auto; bottom:76px; max-height:30vh; width:auto; right:16px } .villa .note { display:none } }
+.villa .owner { justify-content:flex-start; padding:0; min-height:32px; font-weight:700; color:var(--ink); text-decoration:none }
+@media (hover:hover) { .villa .owner:hover { text-decoration:underline } }

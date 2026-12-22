@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { LOT, lotAt, piecesFor, piecesUpTo } from '../lib/layout.mjs';
 import { form } from '../lib/form.mjs';
 import { keeper, ownerOf } from '../lib/neighborhood.mjs';
+import { hull } from '../lib/villa.mjs';
 
 const FREE_LOTS = 3;
 const CHUNK = 120; // side of a chunk in metres (about 25 lots), the unit the GPU draws and culls
@@ -15,12 +16,14 @@ const BUILD_MS = 5; // time per frame spent raising buildings
 // Distance from the camera to a chunk. Details are kept as far as the fog lets them be seen
 // and dropped a little further out, so going back and forth doesn't rebuild the same streets.
 // Stand-ins reach further: at the corners of a wide view the fog starts later.
-const DETAIL_IN = FOG_FAR, DETAIL_OUT = FOG_FAR + 100, STAND_IN = FOG_FAR * 1.35, STAND_OUT = FOG_FAR * 1.5;
+// Zoomed far out (the world view) the fog moves back with the camera: everything is still there,
+// as stand-ins, and only what is near enough gets its details.
+const DETAIL_IN = FOG_FAR, DETAIL_OUT = FOG_FAR + 100, STAND_IN = 1.35, STAND_OUT = 1.5; // stand-ins: times the fog's reach
 const GROW_MAX = 24; // more newcomers than this at once appear without the animation
 
 const RAND = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return () => (((h = (h * 1103515245 + 12345) | 0) >>> 16) & 32767) / 32767; };
 
-export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) {
+export function createCity(container, labelsEl, { onSelect, avoid = () => [], onZoom = () => {} }) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const r = new THREE.WebGLRenderer({ antialias: true });
   r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
@@ -90,6 +93,11 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     }
     return palettes.get(key);
   };
+  // In your villa, everyone else's buildings are white models, so yours stand out.
+  const GHOST = { conc: paint(shared.wall, '#f1efea'), conc2: paint(shared.wall2, '#f7f5f1'), glass: paint(shared.glass, '#d5d1c9'), lit: paint(shared.lit, '#d5d1c9') };
+  let villa = null, focus = false; // owners (lower case) of your villa, and whether the others are faded
+  const ghost = (b) => focus && villa && !villa.has(ownerOf(b.name));
+  const paletteOf = (b, f) => (ghost(b) ? GHOST : paletteFor(f));
   let P = null;
   const fin = (g, x, z, h, y = 0) => B(0.14, h, 0.6, P.conc, x, y, z, g);
 
@@ -115,7 +123,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
 
   function build(b) {
     const f = form(b), g = new THREE.Group(), body = new THREE.Group(), rnd = RAND(b.name); let top = 4;
-    P = paletteFor(f);
+    P = paletteOf(b, f);
     B(LOT, 0.2, LOT, mat.walk, 0, 0, 0, g);
     g.add(body);
     const H = 3; // storey height
@@ -389,7 +397,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     const list = c.lots.filter((l) => !l.placed); if (!list.length) return;
     const [slabs, bodies] = [shared.walk, shared.stand].map((m) => { const o = new THREE.InstancedMesh(UNIT_BOX, m, list.length); o.castShadow = o.receiveShadow = true; c.stand.add(o); return o; });
     list.forEach((l, i) => {
-      const f = form(l), v = massing(f), pal = paletteFor(f);
+      const f = form(l), v = massing(f), pal = paletteOf(l, f);
       slabs.setMatrixAt(i, _m.compose(_p.set(l.p.x, 0.1, l.p.z), _q.setFromAxisAngle(UP, lotAt(l.lot).angle), _s.set(LOT, 0.2, LOT)));
       _p.set(v.x, v.h / 2, v.z).applyQuaternion(_q).add(l.p);
       bodies.setMatrixAt(i, _m.compose(_p, _q, _s.set(v.w, v.h, v.d)));
@@ -406,10 +414,11 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     streamDue = false;
     const eyes = fly ? [cam.position, fly.to] : [cam.position];
     for (const c of chunks.values()) {
-      const d = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK / 2))));
+      const flat = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK / 2))));
+      const d = Math.min(...eyes.map((e) => Math.hypot(Math.max(0, Math.abs(e.x - c.x) - CHUNK / 2), Math.max(0, Math.abs(e.z - c.z) - CHUNK / 2), e.y)));
       if (d > DETAIL_OUT && (c.g.children.length || queue.has(c))) { queue.delete(c); drop(c); }
       if (c.stale && d < DETAIL_IN) queue.add(c);
-      if (d > STAND_OUT) clearStand(c); else if (c.stale && d < STAND_IN && !c.stand.children.length) standIn(c);
+      if (flat > fogFar * STAND_OUT) clearStand(c); else if (c.stale && flat < fogFar * STAND_IN && !c.stand.children.length) standIn(c);
     }
   }
   // Give queued chunks their details a little per frame, starting where the camera is looking
@@ -432,17 +441,24 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     if (still || growing.size >= GROW_MAX) join(l);
     else { raise(l); l.grow = 0; l.scale = 0.01; l.placed = true; l.solo = new THREE.Group(); l.solo.scale.y = l.scale; assemble([l], l.solo); world.add(l.solo); growing.add(l); }
     refreshFree();
+    if (villa && villa.has(ownerOf(b.name))) drawVilla();
   }
   let framed = false;
   function setRepos(list) {
     const fresh = list.filter((b) => !lots.has(b.name)); fresh.forEach((b) => join(register(b)));
     if (fresh.length || !freeLots.length) refreshFree();
-    if (!framed && lots.size) { framed = true; target.set(0, 0, 0); dist = distGoal = Math.min(MAX_D - 20, 80 + lotPos(maxLot).length() * 1.9); } }
+    if (!framed && lots.size) { framed = true; target.set(0, 0, 0); dist = distGoal = Math.min(300, 80 + lotPos(maxLot).length() * 1.9); }
+    if (villa) drawVilla(); }
 
   // ---------- camera ----------
   const target = new THREE.Vector3(0, 0, 0); let yaw = -0.75, pitch = 0.72, dist = 130, distGoal = 130, fly = null;
-  const MIN_D = 14, MAX_D = 320;
-  const camUpdate = () => { const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
+  const MIN_D = 14, MAX_D = 1100, NEAR_D = 320, WORLD_D = 420;
+  let fogFar = FOG_FAR, far = false; // far: zoomed out to the world view
+  const fogFor = (d) => Math.max(FOG_FAR, d * 1.6 + 180);
+  const camUpdate = () => {
+    const f = fogFor(dist); if (f !== fogFar) { fogFar = f; sc.fog.near = FOG_NEAR * f / FOG_FAR; sc.fog.far = f; cam.far = f + 5; cam.updateProjectionMatrix(); streamDue = true; }
+    const nowFar = dist > WORLD_D; if (nowFar !== far) { far = nowFar; onZoom(far ? 'world' : 'near'); if (villa) drawVilla(); }
+    const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
   const zoomTo = (d) => Math.min(MAX_D, Math.max(MIN_D, d));
   let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false; const shift = { x: 0, y: 0 };
@@ -513,7 +529,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     const o = ray.ray.origin, boxes = [];
     for (const l of lots.values()) if (l.box && ray.ray.intersectBox(l.box, _hit)) boxes.push([l.box.containsPoint(o) ? 0 : _hit.distanceTo(o), l]);
     boxes.sort((a, b) => a[0] - b[0]);
-    let best = FOG_FAR, name = null;
+    let best = fogFar, name = null;
     for (const [d, l] of boxes) {
       if (d > best) break;
       if (!l.parts) { best = d; name = l.name; continue; } // still a stand-in: its box is all there is
@@ -531,7 +547,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     const b = volume(L), R = Math.hypot(b.w, b.d) / 2, to = new THREE.Vector3(b.x, L.top / 2, b.z), t = Math.tan(cam.fov * Math.PI / 360);
     const high = t * Math.max(0.2, (Hh - clear.top - clear.bottom) / Hh) * 0.86, wide = t * W / Hh * Math.max(0.2, (W - clear.left - clear.right) / W) * 0.8;
     const far = (p) => zoomTo(Math.max(34, (L.top / 2 * Math.cos(p) + R * Math.sin(p)) / high + L.top / 2 * Math.sin(p), R / wide + R));
-    const solids = [...lots.values()].filter((l) => l !== L && l.p.distanceTo(L.p) < MAX_D); solids.forEach(volume);
+    const solids = [...lots.values()].filter((l) => l !== L && l.p.distanceTo(L.p) < NEAR_D); solids.forEach(volume);
     let best = Infinity, view = { yaw, pitch, d: 0 };
     for (const p of [Math.min(0.75, Math.max(0.4, pitch)), 0.6, 0.85, 1.05]) for (let k = -12; k < 12; k++) {
       const y = yaw + k * Math.PI / 12, d = far(p), side = R * 0.6; let cost = Math.abs(k) * 0.12 + Math.abs(p - 0.6);
@@ -594,7 +610,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   }
 
   function setNight(night) {
-    const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR, FOG_FAR);
+    const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR * fogFar / FOG_FAR, fogFar);
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
     shared.lit.emissiveIntensity = night ? 1.3 : 0;
     shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1); shared.stand.color.setScalar(night ? 0.55 : 1);
@@ -602,6 +618,64 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
     redraw = true;
   }
   setNight(false);
+
+  // ---------- villa ----------
+  // Your villa: the buildings of the owners you are (you and your orgs). An orange line on the
+  // ground goes around them, thicker when seen from far away. In the villa view everyone else's
+  // buildings turn into white models; the world view shows the city as everyone sees it.
+  const line = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#e2531f', transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 }));
+  line.renderOrder = 2; line.visible = false; world.add(line);
+  const mineLots = () => [...lots.values()].filter((l) => villa && villa.has(ownerOf(l.name)));
+  function drawVilla() {
+    const mine = mineLots(); line.visible = mine.length > 0; if (!mine.length) { changed(); return; }
+    const pad = LOT * 0.9, w = far ? 6 : 1.4, out = [];
+    // A band along each side, and a square at each corner so the band has no gaps.
+    const quad = (a, b, c, d) => out.push(a.x, 0.3, a.z, b.x, 0.3, b.z, c.x, 0.3, c.z, a.x, 0.3, a.z, c.x, 0.3, c.z, d.x, 0.3, d.z);
+    // One outline per owner: your own villa and each org's stand in different places.
+    for (const o of villa) {
+      const pts = mine.filter((l) => ownerOf(l.name) === o).flatMap((l) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => ({ x: l.p.x + a * pad, z: l.p.z + b * pad })));
+      if (!pts.length) continue;
+      const h = hull(pts);
+      h.forEach((a, i) => {
+        const b = h[(i + 1) % h.length], len = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = (b.z - a.z) / len * w / 2, nz = -(b.x - a.x) / len * w / 2;
+        quad({ x: a.x - nx, z: a.z - nz }, { x: b.x - nx, z: b.z - nz }, { x: b.x + nx, z: b.z + nz }, { x: a.x + nx, z: a.z + nz });
+        quad({ x: a.x - w / 2, z: a.z - w / 2 }, { x: a.x + w / 2, z: a.z - w / 2 }, { x: a.x + w / 2, z: a.z + w / 2 }, { x: a.x - w / 2, z: a.z + w / 2 });
+      });
+    }
+    line.geometry.dispose(); line.geometry = new THREE.BufferGeometry(); line.geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    line.material.side = THREE.DoubleSide; changed();
+  }
+  // Colours are baked into each chunk, so fading the neighbours rebuilds the city: stand-ins at once,
+  // then the details, nearest first.
+  function repaint() {
+    for (const c of chunks.values()) { queue.delete(c); empty(c.g); clearStand(c); c.stale = true; for (const l of c.lots) { l.parts = null; l.placed = false; } }
+    if (sel) raise(sel);
+    streamDue = true; changed();
+  }
+  function setVilla(owners) {
+    const next = owners && owners.length ? new Set(owners.map((o) => o.toLowerCase())) : null;
+    if ([...(next || [])].join() === [...(villa || [])].join()) return;
+    villa = next; drawVilla(); if (focus) repaint();
+  }
+  function setFocus(on) { on = !!on && !!villa; if (on === focus) return; focus = on; repaint(); }
+  function flyView(to, d, p, y = yaw) {
+    focused = false; camUpdate();
+    if (still) { target.copy(to); dist = distGoal = d; pitch = p; yaw = y; return; }
+    fly = { from: target.clone(), to, d0: dist, d1: d, y0: yaw, y1: y, p0: pitch, p1: p, t: 0 };
+  }
+  // Fly to one owner's part of the villa (the first one with buildings, if none is named), framed
+  // whole. Returns false when there is nothing to fly to.
+  function flyHome(owner) {
+    const all = mineLots(), first = owner ? owner.toLowerCase() : [...villa || []].find((o) => all.some((l) => ownerOf(l.name) === o));
+    const mine = all.filter((l) => ownerOf(l.name) === first); if (!mine.length) return false;
+    const c = mine.reduce((a, l) => a.add(l.p), new THREE.Vector3()).multiplyScalar(1 / mine.length);
+    const R = Math.max(...mine.map((l) => l.p.distanceTo(c))) + LOT;
+    flyView(c, Math.min(WORLD_D - 20, Math.max(70, R * 2.2 + 40)), 0.78); return true;
+  }
+  function flyWorld() {
+    let R = 100; for (const l of lots.values()) R = Math.max(R, l.p.length());
+    flyView(new THREE.Vector3(0, 0, 0), Math.min(MAX_D, Math.max(WORLD_D + 40, R * 1.5 + 120)), 1.1);
+  }
 
   // ---------- loop ----------
   let W = 1, Hh = 1;
@@ -707,7 +781,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [] }) 
   raf = requestAnimationFrame(loop);
 
   return {
-    setRepos, add: (b) => add(b, true), select, setNight, setClear, setOwner,
+    setRepos, add: (b) => add(b, true), select, setNight, setClear, setOwner, setVilla, setFocus, flyHome, flyWorld,
     dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }

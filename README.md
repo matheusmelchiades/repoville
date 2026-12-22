@@ -18,6 +18,8 @@ npm test                     # building rules, URL parsing and search
 | `GITHUB_TOKEN` | Optional. Without it GitHub allows 60 calls an hour per IP, and each new repo uses 3. A fine-grained token with read-only access to public repositories raises that to 5,000. |
 | `FIREBASE_DATABASE_URL` | Optional. Realtime Database URL (`https://<project>-default-rtdb.firebaseio.com`). With it, the server pings open tabs when a repo is added. |
 | `NEXT_PUBLIC_FIREBASE_CONFIG` | Optional. Firebase web config JSON on one line, including `databaseURL`. With it, tabs get new buildings within a second; without it they poll every 30 s. |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` | Optional. A GitHub App for "Sign in with GitHub" (see below). Without them the sign-in button is hidden. |
+| `SESSION_SECRET` | Required with sign-in. 32+ random characters; encrypts the session cookie. `openssl rand -hex 32`. |
 | `FIREBASE_SERVICE_ACCOUNT` | Service account JSON on one line. With it the city lives in Firestore (`meta/city`, chunked snapshots in `city`, and `repos` for duplicates). Without it, in `data/repos.json`. Required on Vercel, whose disk is read-only. |
 
 Publish `firestore.rules` (Firestore) and `database.rules.json` (Realtime Database). Browsers may only read the `/city` ping node; the server writes with the Admin SDK.
@@ -45,7 +47,21 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 
 ## Neighborhoods
 
-The repos of one owner (a person or an organization) stand together in the shared city, with a few empty lots kept among them so the next ones can join. The house button in the top bar asks for a GitHub user (kept in that browser only), marks its repos and flies there; an open building has a Neighborhood button for its owner. This shows public repos only; it isn't a sign-in.
+The repos of one owner (a person or an organization) stand together in the shared city, with a few empty lots kept among them so the next ones can join. An open building has a Neighborhood button for its owner.
+
+## My villa and World
+
+One city, two zooms. **My villa** flies to your neighborhood (and each of your orgs' has its own), draws an orange line around it, and turns everyone else's buildings into white models. **World** is the whole city from above, as everyone sees it; zooming far out gets there too.
+
+Whose villa it is comes from, in order: sign-in, `?as=owner1,owner2` in the URL (a preview, no sign-in), or a GitHub user typed once and kept in the browser.
+
+**Sign in with GitHub** uses a GitHub App with read-only access. Installing it is where you pick the account or org and which repos to share; GitHub decides who may (org owners install, members can only ask). Then *Add repos* lists what you shared and builds the public ones you pick. Private repos stay out of the city.
+
+To set it up: GitHub → Settings → Developer settings → GitHub Apps → New.
+- Callback URL: `https://<your site>/api/auth/callback`. Tick *Request user authorization (OAuth) during installation*.
+- Setup URL: the same callback, with *Redirect on update*.
+- Permissions: Repository → Metadata: read-only. Nothing else. No webhook.
+- Then set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` (generate one), `GITHUB_APP_SLUG` (from the app's URL) and `SESSION_SECRET`.
 
 A city made before neighborhoods has its repos scattered. To group a local city (`data/repos.json`, a copy is kept next to it):
 
@@ -73,4 +89,4 @@ It doesn't touch Firestore.
 
 ## Not there yet
 
-Owner login, the security layer and vulnerability checks (OSV). The security game is still open on purpose.
+The security layer and vulnerability checks (OSV); real state only for the signed-in owner. The security game is still open on purpose.
