@@ -721,6 +721,33 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     }
     for (const f of freeLots) { f.pinY = f.top; f.shown = free < FREE_MAX && cam.position.distanceTo(f.p) < LABEL_DIST && fits(f, f.top, 45, false); if (f.shown) free++; else f.lab.style.display = 'none'; }
   }
+  // The showcase: the camera cruises low over the streets, on a wide loop round the centre, looking
+  // where it goes (for people who asked for less motion it stays where it starts).
+  let cruise = null;
+  const CRUISE = { d: 120, pitch: 0.42, speed: 14 };
+  const cruiseAt = (a, R) => new THREE.Vector3(R * Math.cos(a), 0, R * Math.sin(a));
+  // How high the cruise must fly so the camera never goes through a building, checked a few times a second.
+  function clearance() {
+    const cp = Math.cos(cruise.pitch), cx = target.x + CRUISE.d * cp * Math.sin(yaw), cz = target.z + CRUISE.d * cp * Math.cos(yaw);
+    let need = CRUISE.pitch;
+    for (const l of lots.values()) {
+      for (const t of [0, 0.12, 0.25]) {
+        const px = cx + (target.x - cx) * t, pz = cz + (target.z - cz) * t;
+        if (Math.abs(l.p.x - px) > 16 || Math.abs(l.p.z - pz) > 16) continue;
+        // Near the camera the line of sight is at height d·sin(pitch)·(1 - t): keep it 6 m over each roof.
+        const h = volume(l).h * (l.scale ?? 1) + 6;
+        need = Math.max(need, Math.asin(Math.min(0.95, h / (CRUISE.d * Math.max(0.15, 1 - t)))));
+      }
+    }
+    return Math.min(0.95, need);
+  }
+  function setSpin(on) {
+    if (!on) { cruise = null; return; }
+    let far = 100; for (const l of lots.values()) far = Math.max(far, l.p.length());
+    const R = Math.max(120, Math.min(600, far * 0.35)), a = Math.random() * Math.PI * 2;
+    cruise = { a, R, pitch: CRUISE.pitch, at: 0 };
+    const y = Math.PI - a; flyView(cruiseAt(a, R), CRUISE.d, CRUISE.pitch, yaw + Math.atan2(Math.sin(y - yaw), Math.cos(y - yaw)));
+  }
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const sp = dist * 0.9 * dt;
@@ -728,6 +755,12 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     if (keys['+'] || keys['=']) distGoal = Math.max(MIN_D, distGoal * Math.exp(-dt * 1.5)); if (keys['-']) distGoal = Math.min(MAX_D, distGoal * Math.exp(dt * 1.5));
     if (keys.w || keys.arrowup) pan(0, -sp); if (keys.s || keys.arrowdown) pan(0, sp); if (keys.a) pan(-sp, 0); if (keys.d) pan(sp, 0);
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
+    if (cruise && !fly && !still && !drag) {
+      cruise.a += dt * CRUISE.speed / cruise.R; target.copy(cruiseAt(cruise.a, cruise.R)); const y = Math.PI - cruise.a; yaw += Math.atan2(Math.sin(y - yaw), Math.cos(y - yaw));
+      if (now - cruise.at > 200) { cruise.at = now; cruise.goal = clearance(); }
+      // Rise quickly over a tower, come down slowly after it.
+      const g = cruise.goal ?? CRUISE.pitch; cruise.pitch += (g - cruise.pitch) * (1 - Math.exp(-dt * (g > cruise.pitch ? 3 : 0.6))); pitch = cruise.pitch;
+    }
     if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; yaw = fly.y0 + (fly.y1 - fly.y0) * k; pitch = fly.p0 + (fly.p1 - fly.p0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
     else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
     for (const l of growing) {
@@ -756,6 +789,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
 
   return {
     setRepos, add: (b) => add(b, true), select, setNight, setClear, setVilla, setModel, flyWorld,
+    setSpin,
     dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }

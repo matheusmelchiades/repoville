@@ -82,3 +82,24 @@ export async function reposOf(s: Session, installation: number): Promise<Shareab
   }
   return out;
 }
+
+/** Install (or ask to install) the app on one account: GitHub picks admin or member, and a member's ask goes to the org's owners. */
+export const installFor = (slug: string, id: number) => `https://github.com/apps/${slug}/installations/new/permissions?target_id=${id}`;
+
+export type Place = { owner: string; type: 'User' | 'Organization'; id: number; role?: 'admin' | 'member' };
+
+/**
+ * The person's own account and the orgs they belong to, with their role in each. GitHub doesn't
+ * promise the org list to an app's token, so when it says no, only the personal account comes back.
+ */
+export async function places(s: Session): Promise<Place[]> {
+  const me = await asUser(s.token, '/user');
+  const out: Place[] = [{ owner: me.login, type: 'User', id: me.id }];
+  try {
+    const m = await asUser(s.token, '/user/memberships/orgs?state=active&per_page=100');
+    for (const x of Array.isArray(m) ? m : []) out.push({ owner: x.organization.login, type: 'Organization', id: x.organization.id, role: x.role === 'admin' ? 'admin' : 'member' });
+  } catch (e) {
+    if (e instanceof SignedOut) throw e;
+  }
+  return out;
+}

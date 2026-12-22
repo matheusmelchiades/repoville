@@ -55,6 +55,15 @@ Whose villa it is comes from, in order: sign-in, `?as=owner1,owner2` in the URL 
 
 **Sign in with GitHub** uses a GitHub App with read-only access. Installing it is where you pick the account or org and which repos to share; GitHub decides who may (org owners install, members can only ask). Then *Add repos* lists what you shared and builds the public ones you pick. Private repos stay out of the city.
 
+The screens follow the design "Login e visões":
+
+1. **Welcome.** The first visit of someone signed out opens a card: *Continue with GitHub*, or *Just look around*.
+2. **Where from (step 1 of 2).** Your account and your orgs. One that shares repos with RepoVille opens its list; for the others, an admin gets *Add*, a member gets *Ask an admin*, and both go to GitHub. The org list comes from `/user/memberships/orgs`; if GitHub won't give it to the app's token, only your own account shows.
+3. **Pick the buildings (step 2 of 2).** Each repo shows its language and the building it becomes (`/api/me/preview` reads it without building it).
+4. **World.** The city's numbers and the search: an owner opens their villa, `owner/repo` flies to the building, and a repo URL not in the city builds it. Plus *Back to my villa*.
+
+While the welcome card is up there is nothing else on screen but the name and day/night, and behind it the camera cruises low over the streets, rising over any tower in its way.
+
 To set it up: GitHub → Settings → Developer settings → GitHub Apps → New.
 - Callback URL: `https://<your site>/api/auth/callback`. Tick *Request user authorization (OAuth) during installation*.
 - Setup URL: the same callback, with *Redirect on update*.
@@ -63,7 +72,7 @@ To set it up: GitHub → Settings → Developer settings → GitHub Apps → New
 
 ## Layout
 
-- `app/page.tsx`: the single page, with search, the building panel and day/night.
+- `app/page.tsx`: the single page: the welcome card, My villa and World (with the search), the building panel and day/night.
 - `components/cityEngine.js`: the Three.js city, free camera with eased zoom, and the five Concreto buildings.
 - `app/api/repos/route.ts`: `GET` lists the city, `POST { url }` adds a repo.
 - `app/api/repos/version/route.ts`: the city's version, for polling.

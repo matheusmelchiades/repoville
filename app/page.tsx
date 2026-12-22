@@ -10,7 +10,7 @@ import { VillaPicker } from '@/components/VillaPicker';
 
 type City = ReturnType<typeof createCity>;
 type Me = { signIn: boolean; user?: { login: string; avatar: string } | null; owners?: string[]; installUrl?: string };
-type Option = { type: 'repo'; repo: Building } | { type: 'build'; name: string };
+type Option = { type: 'repo'; repo: Building } | { type: 'build'; name: string } | { type: 'villa'; owner: string; count: number };
 
 export default function Home() {
   const stage = useRef<HTMLDivElement>(null);
@@ -43,6 +43,9 @@ export default function Home() {
   const [preview, setPreview] = useState<string[] | null>(null);
   const [view, setView] = useState<'villa' | 'world' | null>(null);
   const [picking, setPicking] = useState(false);
+  // The first visit of someone who isn't signed in starts on a welcome card: sign in, or just look around.
+  const [welcome, setWelcome] = useState(false);
+  const [more, setMore] = useState<Set<string>>(new Set()); // villa owners whose whole list is open
   const owners = useMemo(() => preview || me?.owners || (guess ? [guess] : []), [preview, me, guess]);
   // The controls hint goes away a few seconds after someone first moves the city, and stays away.
   const [hint, setHint] = useState(false);
@@ -107,7 +110,7 @@ export default function Home() {
 
     const keys = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      if (e.key === '/') { e.preventDefault(); input.current?.focus(); }
+      if (e.key === '/') { e.preventDefault(); if (!input.current) { c?.setModel(false); setView('world'); } setTimeout(() => input.current?.focus(), 50); }
       if (e.key === 'n' || e.key === 'N') setNight((n) => !n);
       if (e.key === 'Escape') { c?.select(null, false); setSel((s) => { if (!s) setAsking(false); return null; }); }
     };
@@ -115,6 +118,15 @@ export default function Home() {
     return () => { stop(); window.removeEventListener('keydown', keys); c?.dispose(); city.current = null; };
   }, [say]);
 
+  useEffect(() => { document.body.classList.toggle('welcoming', welcome); }, [welcome]);
+  // While the welcome card is up the whole city turns slowly behind it, as a showcase.
+  useEffect(() => {
+    if (!loaded) return;
+    city.current?.setSpin(welcome);
+    if (welcome) setView('world');
+  }, [welcome, loaded]);
+  // With no villa to open, the page starts on the World.
+  useEffect(() => { if (loaded && me && !welcome) setView((v) => v || 'world'); }, [loaded, me, welcome]);
   useEffect(() => { city.current?.setNight(night); document.body.classList.toggle('noite', night); }, [night]);
 
   useEffect(() => {
@@ -122,12 +134,15 @@ export default function Home() {
     if (as) setPreview(as.split(',').map((o) => o.trim().toLowerCase()).filter(Boolean));
     fetch('/api/me').then((r) => r.json()).then((m: Me) => {
       setMe(m);
+      if (m.signIn && !m.user && !as && !after && localStorage.getItem('rv-welcome') !== 'seen') setWelcome(true);
       if (after === 'pick' && m.user) setPicking(true);
       if (after) history.replaceState(null, '', location.pathname + (as ? `?as=${as}` : ''));
     }).catch(() => setMe({ signIn: false }));
     if (params.get('signin') === 'failed') say("GitHub didn't sign you in. Try again.", true);
   }, [say]);
   useEffect(() => { city.current?.setVilla(owners.length ? owners : null); }, [owners, loaded]);
+  const byName = useMemo(() => new Map(list.map((r) => [r.name, r])), [list]);
+  const villas = useMemo(() => new Set(list.map((r) => ownerOf(r.name))).size, [list]);
   const mine = useMemo(() => list.filter((r) => owners.includes(ownerOf(r.name))), [list, owners]);
   // The first time the villa has buildings, go there.
   const wentHome = useRef(false);
@@ -145,6 +160,13 @@ export default function Home() {
   function goWorld() { setView('world'); city.current?.setModel(false); city.current?.flyWorld(); }
   // From the model to the building's real lot in the city.
   function onMap(name: string) { setView('world'); city.current?.setModel(false); go(name); }
+  function lookAround() { localStorage.setItem('rv-welcome', 'seen'); setWelcome(false); }
+  // Someone's villa, from the World's search: a preview, as with ?as=owner.
+  function openVilla(v: string) {
+    setPreview([v]);
+    history.replaceState(null, '', `${location.pathname}?as=${encodeURIComponent(v)}`);
+    setTimeout(() => goVilla([v]), 0);
+  }
   async function signOut() { await fetch('/api/auth/logout', { method: 'POST' }); location.reload(); }
   function built(list: Building[]) {
     for (const b of list) if (!known.current?.has(b.name)) { known.current?.add(b.name); city.current?.add(b); }
@@ -170,7 +192,9 @@ export default function Home() {
   const options: Option[] = useMemo(() => {
     const hits = searchRepos(q, repos, 7).map((repo) => ({ type: 'repo' as const, repo }));
     if (parsed && !repos.some((r) => r.name === parsed)) return [{ type: 'build' as const, name: parsed }, ...hits];
-    return hits;
+    // An owner on its own opens their villa.
+    const who = q.trim().replace(/^@/, '').toLowerCase(), count = !who || who.includes('/') ? 0 : repos.filter((r) => ownerOf(r.name) === who).length;
+    return count ? [{ type: 'villa' as const, owner: who, count }, ...hits] : hits;
   }, [q, repos, parsed]);
   useEffect(() => setActive(0), [q]);
 
@@ -205,6 +229,7 @@ export default function Home() {
       return;
     }
     if (o.type === 'build') { build(o.name); return; }
+    if (o.type === 'villa') { openVilla(o.owner); setOpen(false); setQ(''); input.current?.blur(); return; }
     go(o.repo.name);
     setOpen(false);
     setQ('');
@@ -240,7 +265,7 @@ export default function Home() {
   return (
     <>
       <div className="stage" ref={stage} />
-      <div className="labels" ref={labels} />
+      <div className={'labels' + (me && !welcome ? '' : ' off')} ref={labels} />
 
       <header className="bar">
         <div className="hud brand">
@@ -248,37 +273,16 @@ export default function Home() {
             <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
             <span className="name">RepoVille</span>
           </b>
-          <span className="count mono small muted">{repos.length} {repos.length === 1 ? 'repo' : 'repos'} in the city</span>
+          {loaded && me && !welcome && (
+            <div className="seg inbar" role="group" aria-label="View">
+              <button aria-pressed={view === 'villa'} onClick={() => goVilla()}>My villa</button>
+              <button aria-pressed={view === 'world'} onClick={goWorld}>World</button>
+            </div>
+          )}
         </div>
 
-        <form className="hud search" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
-          <label htmlFor="q" className="sr">Search the city or paste a public repo URL</label>
-          <input
-            id="q" ref={input} value={q} role="combobox" aria-expanded={showList} aria-controls="results" aria-autocomplete="list"
-            aria-activedescendant={showList && options[active] ? `opt-${active}` : undefined}
-            onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 120)} onKeyDown={onKey}
-            placeholder="Search or paste a URL"
-          />
-          <button className={'btn pri' + (q.trim() || busy ? '' : ' idle')} disabled={busy}>{cta}</button>
-          {showList && (
-            <ul id="results" role="listbox" className="results">
-              {options.map((o, i) => (
-                <li key={o.type === 'build' ? 'build' : o.repo.name} id={`opt-${i}`} role="option" aria-selected={i === active}
-                  className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(o); }} onMouseEnter={() => setActive(i)}>
-                  {o.type === 'build' ? (
-                    <><b className="mono">Build {o.name}</b><span className="small muted">New building from GitHub</span></>
-                  ) : (
-                    <><b className="mono">{o.repo.displayName}</b><span className="small muted">{[TYPES[o.repo.kind], o.repo.language, o.repo.description].filter(Boolean).join(' · ')}</span></>
-                  )}
-                </li>
-              ))}
-              {!options.length && <li className="none small muted">No repo in the city matches. Paste a GitHub URL to build one.</li>}
-            </ul>
-          )}
-        </form>
-
         <div className="hud right">
-          {me?.user ? (
+          {welcome ? null : me?.user ? (
             <button className="btn who" onClick={signOut} title="Sign out">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={me.user.avatar} alt="" width={24} height={24} /><span className="mono small">{me.user.login}</span>
@@ -305,9 +309,60 @@ export default function Home() {
         </form>
       )}
 
+      {welcome && (
+        <section className="hud welcome" aria-labelledby="welcome-title">
+          <p className="ov">A city of public repos</p>
+          <h2 id="welcome-title">Your repos, as a city.</h2>
+          <p className="muted">Anyone can walk the world. Sign in to build your villa from your repos and your orgs, and to see what only the owner sees.</p>
+          <a className="btn pri" href="/api/auth/login" onClick={() => localStorage.setItem('rv-welcome', 'seen')}>Continue with GitHub</a>
+          <button className="btn" onClick={lookAround}>Just look around</button>
+          <p className="small muted fine">Read-only. RepoVille never writes to your code, and never shows a flaw to anyone but you.</p>
+        </section>
+      )}
+
+      {view === 'world' && me && !welcome && (
+        <aside className={'hud world' + (s ? ' busy' : '')} aria-label="World">
+          <p className="ov">World</p>
+          <div className="nums">
+            <div><b className="mono">{list.length.toLocaleString('en-US')}</b><span className="small muted">{list.length === 1 ? 'building' : 'buildings'}</span></div>
+            <div><b className="mono">{villas.toLocaleString('en-US')}</b><span className="small muted">{villas === 1 ? 'villa' : 'villas'}</span></div>
+          </div>
+          <p className="small muted">Facades and reputation only. Nobody sees a flaw here, not even yours.</p>
+            <form className="search find" autoComplete="off" onSubmit={(e) => { e.preventDefault(); choose(options[active] || (parsed ? { type: 'build', name: parsed } : undefined)); }}>
+              <label htmlFor="q" className="ov">Find a villa or repo</label>
+              <input
+                id="q" ref={input} value={q} role="combobox" aria-expanded={showList} aria-controls="results" aria-autocomplete="list"
+                aria-activedescendant={showList && options[active] ? `opt-${active}` : undefined}
+                onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 120)} onKeyDown={onKey}
+                placeholder="owner, owner/repo or a URL"
+              />
+              <button className={'btn pri' + (q.trim() || busy ? '' : ' idle')} disabled={busy}>{cta}</button>
+              {showList && (
+                <ul id="results" role="listbox" className="results">
+                  {options.map((o, i) => (
+                    <li key={o.type === 'build' ? 'build' : o.type === 'villa' ? 'villa' : o.repo.name} id={`opt-${i}`} role="option" aria-selected={i === active}
+                      className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(o); }} onMouseEnter={() => setActive(i)}>
+                      {o.type === 'build' ? (
+                        <><b className="mono">Build {o.name}</b><span className="small muted">New building from GitHub</span></>
+                      ) : o.type === 'villa' ? (
+                        <><b className="mono">{o.owner}</b><span className="small muted">Villa · {o.count} {o.count === 1 ? 'building' : 'buildings'}</span></>
+                      ) : (
+                        <><b className="mono">{o.repo.displayName}</b><span className="small muted">{[TYPES[o.repo.kind], o.repo.language, o.repo.description].filter(Boolean).join(' · ')}</span></>
+                      )}
+                    </li>
+                  ))}
+                  {!options.length && <li className="none small muted">No repo in the city matches. Paste a GitHub URL to build one.</li>}
+                </ul>
+              )}
+            </form>
+        </aside>
+      )}
+      {view === 'world' && mine.length > 0 && <button className="hud btn back" onClick={() => goVilla()}>Back to my villa</button>}
+
       {toast && <p className={'hud toast' + (toast.err ? ' err' : '')} role="status">{toast.text}</p>}
 
-      {loaded && (
+      {welcome && <div className="dim" aria-hidden="true" />}
+      {loaded && me && !welcome && (
         <div className="hud zoomseg" role="group" aria-label="View">
           <button aria-pressed={view === 'villa'} onClick={() => goVilla()}>My villa</button>
           <button aria-pressed={view === 'world'} onClick={goWorld}>World</button>
@@ -319,7 +374,8 @@ export default function Home() {
           {byOwner.map((g) => (
             <div key={g.owner} className="group">
               <p className="small owner"><b>{g.owner}</b></p>
-              <ul>{g.repos.map((r) => <li key={r.name}><button className="lb" style={{ position: 'static' }} onClick={() => go(r.name)}>{r.displayName.split('/')[1]}</button></li>)}</ul>
+              <ul>{(more.has(g.owner) ? g.repos : g.repos.slice(0, 6)).map((r) => <li key={r.name}><button className={'row mono' + (sel === r.name ? ' on' : '')} onClick={() => go(r.name)}>{r.displayName.split('/')[1]}</button></li>)}</ul>
+              {g.repos.length > 6 && !more.has(g.owner) && <button className="more small muted" onClick={() => setMore((m) => new Set(m).add(g.owner))}>+ {g.repos.length - 6} more</button>}
             </div>
           ))}
           {!mine.length && <p className="small muted">{me?.user ? 'Nothing here yet. Pick the repos that become your buildings.' : 'None of these owners has a building yet.'}</p>}
@@ -328,7 +384,7 @@ export default function Home() {
           <p className="note">A model of your buildings side by side. In the city they stay on their own lots; open one and pick “See on the map”.</p>
         </aside>
       )}
-      {picking && me?.user && <VillaPicker installUrl={me.installUrl!} inCity={new Set(list.map((r) => r.name))} onClose={() => setPicking(false)} onBuilt={built} />}
+      {picking && me?.user && <VillaPicker installUrl={me.installUrl!} inCity={byName} onClose={() => setPicking(false)} onBuilt={built} />}
 
       {noGl && (
         <div className="hud nogl">
@@ -371,7 +427,7 @@ export default function Home() {
         </aside>
       )}
 
-      {hint && <>
+      {hint && me && !welcome && <>
       <div className="hud keys mouse"><span className="kbd">WASD</span> move · drag to turn · scroll or <span className="kbd">+</span><span className="kbd">-</span> zoom · <span className="kbd">/</span> search · <span className="kbd">N</span> night</div>
       <div className="hud keys touch">drag to turn · two fingers to zoom and move</div>
       </>}
