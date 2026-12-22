@@ -721,6 +721,8 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     }
     for (const f of freeLots) { f.pinY = f.top; f.shown = free < FREE_MAX && cam.position.distanceTo(f.p) < LABEL_DIST && fits(f, f.top, 45, false); if (f.shown) free++; else f.lab.style.display = 'none'; }
   }
+  // The showcase: the camera turns slowly around the city (not for people who asked for less motion).
+  let spin = false;
   function loop(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const sp = dist * 0.9 * dt;
@@ -728,6 +730,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     if (keys['+'] || keys['=']) distGoal = Math.max(MIN_D, distGoal * Math.exp(-dt * 1.5)); if (keys['-']) distGoal = Math.min(MAX_D, distGoal * Math.exp(dt * 1.5));
     if (keys.w || keys.arrowup) pan(0, -sp); if (keys.s || keys.arrowdown) pan(0, sp); if (keys.a) pan(-sp, 0); if (keys.d) pan(sp, 0);
     if (keys.arrowleft || keys.q) yaw += dt * 1.2; if (keys.arrowright || keys.e) yaw -= dt * 1.2;
+    if (spin && !fly && !still && !drag) yaw += dt * 0.05;
     if (fly) { fly.t = Math.min(1, fly.t + dt * 1.1); const k = 1 - Math.pow(1 - fly.t, 3); target.lerpVectors(fly.from, fly.to, k); dist = fly.d0 + (fly.d1 - fly.d0) * k; yaw = fly.y0 + (fly.y1 - fly.y0) * k; pitch = fly.p0 + (fly.p1 - fly.p0) * k; if (fly.t >= 1) { distGoal = dist; fly = null; } }
     else if (Math.abs(distGoal - dist) > 0.01) dist += (distGoal - dist) * (still ? 1 : 1 - Math.exp(-dt * 9));
     for (const l of growing) {
@@ -756,6 +759,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
 
   return {
     setRepos, add: (b) => add(b, true), select, setNight, setClear, setVilla, setModel, flyWorld,
+    setSpin(on) { spin = on; },
     dispose() { cancelAnimationFrame(raf); listening.abort(); labelsEl.removeEventListener('wheel', wheel); ro.disconnect(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); r.dispose(); cv.remove(); labelsEl.innerHTML = ''; },
   };
 }

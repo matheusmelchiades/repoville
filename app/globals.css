@@ -21,7 +21,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .btn:disabled { opacity:.55; cursor:progress }
 .btn:focus-visible, input:focus-visible, canvas:focus-visible, .lb:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
 /* Top bar: brand, search and day/night, all 56px high. Side columns are equal, so the search is centred when there is room. */
-.bar { position:fixed; top:16px; left:16px; right:16px; z-index:6; display:grid; grid-template-columns:1fr minmax(0,480px) 1fr; gap:12px; pointer-events:none }
+.bar { position:fixed; top:16px; left:16px; right:16px; z-index:6; display:grid; grid-template-columns:1fr auto; gap:12px; pointer-events:none }
 .bar > .hud { position:relative; height:56px; pointer-events:auto }
 .brand { justify-self:start; min-width:max-content; padding:0 6px 0 14px; display:flex; align-items:center; gap:14px; line-height:1.3 }
 .brand .inbar button { min-height:40px }
@@ -62,7 +62,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .results li.none { cursor:default }
 /* Phone: the three boxes become one bar. The Go button waits until there is something to send. */
 @media (max-width:720px) {
-  .bar { top:12px; left:12px; right:12px; grid-template-columns:auto 1fr auto; gap:0; background:var(--raised); border:1px solid var(--line); border-radius:4px; pointer-events:auto }
+  .bar { top:12px; left:12px; right:12px; grid-template-columns:1fr auto; gap:0; background:var(--raised); border:1px solid var(--line); border-radius:4px; pointer-events:auto }
   .bar > .hud { position:static; border:0; background:none }
   .brand { padding:0 4px 0 12px } .brand .name, .count, .btn.idle { display:none }
   .right { padding-left:0 }
@@ -120,19 +120,23 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .pick .tag { font:600 10px var(--font-mono), monospace; letter-spacing:.1em; text-transform:uppercase; border:1px solid var(--line-strong); padding:1px 6px; margin-left:6px; color:var(--muted) }
 .foot .grow { flex:1; margin:0 }
 /* World: the city's numbers and a way to find a villa. */
-.world { right:16px; top:84px; width:260px; box-sizing:border-box; padding:16px; display:flex; flex-direction:column; gap:10px }
+.world { left:16px; top:84px; width:260px; box-sizing:border-box; padding:16px; display:flex; flex-direction:column; gap:10px }
 .world p { margin:0 }
 .world .nums { display:flex; gap:18px } .world .nums div { display:flex; flex-direction:column }
 .world .nums b { font-size:22px; font-weight:700 }
-.world form { display:flex; flex-direction:column; gap:6px } .world .row { display:flex; gap:6px } .world .btn { flex:none; padding:0 14px }
-.world input { flex:1; min-width:0; min-height:44px; border:1px solid var(--line-strong); border-radius:2px; padding:0 10px; font-size:15px; background:var(--raised); color:var(--ink) }
+.world .find { position:relative; padding:0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px }
+.world .find label { grid-column:1 / -1; font-size:11px }
+.world .find input { font-size:14px }
+.world .find .btn.idle { display:inline-flex }
+.world .results { top:calc(100% + 6px); width:min(420px, calc(100vw - 32px)); right:auto }
 .back { left:16px; bottom:16px; z-index:6 }
 @media (max-width:720px) {
   .welcome { left:12px; right:12px; top:auto; bottom:12px; width:auto; max-width:none; padding:20px; gap:12px }
   .welcome h2 { font-size:26px }
   .pick label { grid-template-columns:20px minmax(0,1fr); row-gap:2px }
   .pick .lang { display:none } .pick .name { grid-column:2; grid-row:1 } .pick .kind { grid-column:2; grid-row:2 } .pick input { grid-row:1 / 3 }
-  .world { left:12px; right:12px; top:auto; bottom:76px; width:auto; padding:12px; gap:8px } .world > p.small { display:none }
+  .world { left:12px; right:12px; top:auto; bottom:76px; width:auto; padding:12px; gap:8px } .world > p.small, .world .nums { display:none } .world.busy { display:none }
+  .world .results { top:auto; bottom:calc(100% + 6px); width:auto; left:-1px; right:-1px }
   .back { display:none } }
 /* The views switch lives in the brand box; on a phone it sits at the bottom instead. */
 .zoomseg { display:none }

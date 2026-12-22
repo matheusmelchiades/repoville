@@ -14,5 +14,6 @@ export function createCity(
   /** Show your villa as a scale model of its buildings side by side (true), or the city. False when it has none. */
   setModel(on: boolean): boolean;
   flyWorld(): void;
+  setSpin(on: boolean): void;
   dispose(): void;
 };
