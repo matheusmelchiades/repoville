@@ -102,10 +102,6 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 @media (max-width:720px) { .zoomseg { top:auto; bottom:16px; left:16px } .villa { top:auto; bottom:76px; max-height:30vh; width:auto; right:16px } .villa .note { display:none } }
 .villa .owner { margin:0 }
 /* Welcome: the first visit of someone signed out. */
-.welcome { left:56px; top:118px; width:400px; max-width:calc(100% - 32px); box-sizing:border-box; padding:30px; display:flex; flex-direction:column; gap:16px; z-index:8 }
-.welcome h2 { margin:0; font:700 32px/1.1 var(--font-display), sans-serif; letter-spacing:-.02em }
-.welcome p { margin:0 } .welcome .btn { width:100% }
-.welcome .fine { border-top:1px solid var(--line); padding-top:12px }
 /* Picker, step 1: where the villa comes from. */
 .where { list-style:none; margin:0; padding:0 }
 .where li { display:flex; align-items:center; gap:14px; padding:14px 0; border-top:1px solid var(--line) }
@@ -131,8 +127,6 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .world .results { top:calc(100% + 6px); width:min(420px, calc(100vw - 32px)); right:auto }
 .back { left:16px; bottom:16px; z-index:6 }
 @media (max-width:720px) {
-  .welcome { left:12px; right:12px; top:auto; bottom:12px; width:auto; max-width:none; padding:20px; gap:12px }
-  .welcome h2 { font-size:26px }
   .pick label { grid-template-columns:20px minmax(0,1fr); row-gap:2px }
   .pick .lang { display:none } .pick .name { grid-column:2; grid-row:1 } .pick .kind { grid-column:2; grid-row:2 } .pick input { grid-row:1 / 3 }
   .world { left:12px; right:12px; top:auto; bottom:76px; width:auto; padding:12px; gap:8px } .world > p.small, .world .nums { display:none } .world.busy { display:none }
@@ -140,7 +134,19 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
   .back { display:none } }
 /* The views switch lives in the brand box; on a phone it sits at the bottom instead. */
 .zoomseg { display:none }
-/* While the welcome card is up, the city stays behind a light veil, with nothing else on it. */
-.dim { position:fixed; inset:0; z-index:4; background:rgba(21,23,25,.18); pointer-events:none }
+/* While the welcome is up, the centre of the city darkens behind the words; the edges stay clear. */
+.dim { position:fixed; inset:0; z-index:4; pointer-events:none; background:radial-gradient(ellipse 60% 70% at 50% 50%, rgba(21,23,25,.74) 0%, rgba(21,23,25,.5) 45%, rgba(21,23,25,.1) 100%) }
+/* The welcome: no card, the mark and the way in at the centre, the city moving at the edges. */
+.welcome { position:fixed; inset:0; z-index:8; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; padding:24px; text-align:center; color:#fff; pointer-events:none }
+.welcome > * { pointer-events:auto }
+.welcome h1 { margin:0; font:700 72px/.95 var(--font-display), sans-serif; letter-spacing:-.045em; text-shadow:0 1px 18px rgba(0,0,0,.35) }
+.welcome .lead { margin:0; max-width:460px; font-size:19px; line-height:1.45; color:#e7e4de; text-shadow:0 1px 12px rgba(0,0,0,.4) }
+.welcome .go { display:flex; flex-direction:column; gap:12px; width:min(360px, 100%); margin-top:8px }
+.welcome .btn { min-height:52px; font-size:16px }
+.welcome .btn.light { color:#fff; border-color:rgba(255,255,255,.65); background:rgba(21,23,25,.25) }
+@media (hover:hover) { .welcome .btn.light:hover { background:rgba(21,23,25,.5) } }
+.welcome .btn.light:focus-visible, .welcome .btn.pri:focus-visible { outline-color:#fff }
+.welcome .fine { margin:4px 0 0; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:#cfcbc3 }
+.welcoming .bar .brand { display:none } .welcoming .bar { left:auto; grid-template-columns:auto }
 .labels.off { display:none }
-@media (max-width:720px) { .brand .inbar { display:none } .zoomseg { display:flex } .welcoming .bar { grid-template-columns:auto; right:auto; height:auto } .welcoming .brand .name { display:inline } }
+@media (max-width:720px) { .brand .inbar { display:none } .zoomseg { display:flex } .welcome h1 { font-size:52px } .welcome .lead { font-size:17px } }
