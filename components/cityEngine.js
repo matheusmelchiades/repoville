@@ -615,7 +615,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   // ---------- villa ----------
   // Your villa: the buildings of the owners you are (you and your orgs). In the world they stay on
   // their lots, wherever they landed, each marked in orange. The villa view is a scale model of
-  // them side by side, built apart from the city; no lot changes.
+  // them round a square per owner, built apart from the city; no lot changes.
   const inVilla = (l) => !!villa && villa.has(ownerOf(l.name));
   const PAD = new THREE.PlaneGeometry(LOT + 3, LOT + 3).rotateX(-Math.PI / 2);
   const padMat = new THREE.MeshBasicMaterial({ color: '#e2531f', transparent: true, opacity: 0.45, depthWrite: false });
@@ -646,19 +646,42 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   function buildModel() {
     model.g.children.forEach((o) => { o.geometry?.dispose(); }); model.g.clear(); model.lots.clear();
     const mine = [...lots.values()].filter(inVilla).map((l) => l.data); if (!mine.length) return;
-    const { spots, blocks } = modelPlan(mine);
+    const { spots, hoods, avenues, R } = modelPlan(mine);
     for (const b of mine) {
       const place = spots.get(b.name), ml = { ...b, place, p: new THREE.Vector3(place.x, 0, place.z), scale: 1, parts: null, box: null, top: 4, placed: true };
       model.lots.set(b.name, raise(ml));
     }
     assemble([...model.lots.values()], model.g);
-    // The ground: a pad for each owner's block, on a street that goes around them all.
-    let R = 0;
-    for (const k of blocks) {
-      const pad = new THREE.Mesh(new THREE.PlaneGeometry(k.w + 4, k.d + 4).rotateX(-Math.PI / 2), ground.pad.m); pad.position.set(k.x, 0.02, k.z); pad.receiveShadow = true; model.g.add(pad);
-      R = Math.max(R, Math.abs(k.x) + k.w / 2, k.d / 2);
+    // The ground, with the World's own layers: each neighbourhood is a disc of pavement on a ring
+    // of road, cut by ring roads and spokes, round a green square on a roundabout.
+    const tris = new Map(), put = (layer, ...pts) => { if (!tris.has(layer)) tris.set(layer, []); for (const q of pts) tris.get(layer).push(q.x, 0.02, q.z); };
+    const SEG = 72, at = (o, r, t) => ({ x: o.x + Math.cos(t) * r, z: o.z + Math.sin(t) * r });
+    const ring = (layer, o, r0, r1) => { for (let i = 0; i < SEG; i++) { const t0 = i / SEG * 2 * Math.PI, t1 = (i + 1) / SEG * 2 * Math.PI, a = at(o, r0, t0), b = at(o, r1, t0), c = at(o, r1, t1), d = at(o, r0, t1); put(layer, a, c, b, a, d, c); } };
+    const strip = (layer, pts, w) => { for (let i = 0; i + 1 < pts.length; i++) {
+      const p = pts[i], q = pts[i + 1], len = Math.hypot(q.x - p.x, q.z - p.z) || 1, nx = -(q.z - p.z) / len * w / 2, nz = (q.x - p.x) / len * w / 2;
+      const a = { x: p.x + nx, z: p.z + nz }, b = { x: p.x - nx, z: p.z - nz }, c = { x: q.x - nx, z: q.z - nz }, d = { x: q.x + nx, z: q.z + nz }; put(layer, a, b, c, a, c, d); } };
+    const g = new THREE.Group();
+    for (const a of avenues) {
+      const pts = Array.from({ length: 25 }, (_, i) => { const t = i / 24, u = 1 - t; return { x: u * u * a.from.x + 2 * u * t * a.via.x + t * t * a.to.x, z: u * u * a.from.z + 2 * u * t * a.via.z + t * t * a.to.z }; });
+      strip(ground.road, pts, 14);
+      pts.forEach((p, i) => { if (i % 4 === 2) tree(g, p.x + 11 * Math.sign(Math.sin(i)), p.z + 11 * Math.sign(Math.cos(i)), 0.8); });
     }
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 60, 2 * R + 60).rotateX(-Math.PI / 2), ground.road.m); road.receiveShadow = true; model.g.add(road);
+    for (const h of hoods) {
+      ring(ground.road, h, 0, h.R + h.road);
+      ring(ground.pad, h, 0, h.R);
+      for (const r of h.rings) ring(ground.circle, h, r.inner, r.outer);
+      for (const t of h.spokes) strip(ground.circle, [at(h, h.plaza + h.road / 2, t), at(h, h.R + h.road, t)], h.road);
+      ring(ground.circle, h, 0, h.plaza + h.road);
+      ring(ground.plaza, h, 0, h.plaza);
+      for (let k = 0; k < 6; k++) tree(g, h.x + Math.cos(k + 0.4) * (k % 2 ? 6 : 12), h.z + Math.sin(k + 0.4) * (k % 2 ? 6 : 12), 0.9);
+    }
+    for (const [layer, list] of tris) {
+      const geo = new THREE.BufferGeometry(), up = new Int8Array(list.length); for (let i = 1; i < up.length; i += 3) up[i] = 127;
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(list, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(up, 3, true));
+      const mesh = new THREE.Mesh(geo, layer.m); mesh.receiveShadow = true; model.g.add(mesh);
+    }
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 400, 2 * R + 400).rotateX(-Math.PI / 2), ground.base.m); base.receiveShadow = true; model.g.add(base);
+    assemble([bake(g, new THREE.Vector3())], model.g);
     model.R = R; model.centre.set(0, 0, 0);
   }
   // Show the model (true) or the city (false). Returns false when the villa has no buildings.
