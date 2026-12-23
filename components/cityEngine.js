@@ -485,8 +485,8 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
   const zoomTo = (d) => Math.min(MAX_D, Math.max(MIN_D, d));
-  let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false; const shift = { x: 0, y: 0 };
-  const land = () => { focused = false; if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
+  let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false, modelFramed = false; const shift = { x: 0, y: 0 };
+  const land = () => { focused = modelFramed = false; if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
   let drag = null, pointer = null; // pointer: where the mouse went since the last look under it
   // One finger turns, like the mouse. Two fingers hold the ground: spreading them zooms on what is
   // between them, moving them together moves the city. A label under a finger doesn't get in the way.
@@ -587,7 +587,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   // the selected building is framed again unless someone has moved the camera since.
   function setClear(c) {
     if (['top', 'right', 'bottom', 'left'].every((k) => c[k] === clear[k])) return;
-    clear = c; if (sel && focused) flyTo(sel);
+    clear = c; if (sel && focused) flyTo(sel); else if (model.on && !sel && modelFramed) flyModel();
   }
   function lens() { cam.setViewOffset(W, Hh, -shift.x, -shift.y, W, Hh); }
   let sel = null, hover = null;
@@ -640,7 +640,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     if (model.on && !model.lots.size) setModel(false);
   }
 
-  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0 };
+  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0, discs: [] };
   model.g.visible = false; sc.add(model.g);
   const active = () => (model.on ? model.lots : lots);
   function buildModel() {
@@ -682,7 +682,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     }
     const base = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 400, 2 * R + 400).rotateX(-Math.PI / 2), ground.base.m); base.receiveShadow = true; model.g.add(base);
     assemble([bake(g, new THREE.Vector3())], model.g);
-    model.R = R; model.centre.set(0, 0, 0);
+        model.R = R; model.discs = hoods.map((o) => ({ x: o.x, z: o.z, r: o.R + o.road })); model.centre.set(0, 0, 0);
   }
   // Show the model (true) or the city (false). Returns false when the villa has no buildings.
   function setModel(on) {
@@ -691,8 +691,35 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     select(null, false); point(null);
     model.on = on; model.g.visible = on; world.visible = !on;
     streamDue = true; changed();
-    if (on) flyView(model.centre.clone(), Math.min(WORLD_D - 20, Math.max(60, model.R * 2.4 + 40)), 0.78);
+    if (on) flyModel();
+    else far = false; // back in the city, the zoom level is told again from the next frame
     return true;
+  }
+  // Frame the whole villa, every neighbourhood in the part of the screen the panels leave clear.
+  // Until someone moves the camera, it frames it again when a panel opens or closes.
+  function flyModel() {
+    const p = 0.78, t = Math.tan(cam.fov * Math.PI / 360), discs = model.discs.length ? model.discs : [{ x: 0, z: 0, r: model.R }];
+    const high = t * Math.max(0.3, (Hh - clear.top - clear.bottom) / Hh), wide = t * W / Hh * Math.max(0.3, (W - clear.left - clear.right) / W);
+    // Turn so the villa's long side runs across a wide screen, or away from the camera on a tall one.
+    let y = yaw;
+    if (discs.length > 1) {
+      let xx = 0, zz = 0, xz = 0; for (const o of discs) { xx += o.x * o.x; zz += o.z * o.z; xz += o.x * o.z; }
+      const a = 0.5 * Math.atan2(2 * xz, xx - zz), ux = Math.cos(a), uz = Math.sin(a); // the long axis
+      const wish = high > wide ? Math.atan2(-ux, -uz) : Math.atan2(-uz, ux);
+      y = [wish, wish + Math.PI].reduce((m, c) => (Math.abs(Math.atan2(Math.sin(c - yaw), Math.cos(c - yaw))) < Math.abs(Math.atan2(Math.sin(m - yaw), Math.cos(m - yaw))) ? c : m));
+      y = yaw + Math.atan2(Math.sin(y - yaw), Math.cos(y - yaw));
+    }
+    // The shortest distance from which the edge of every neighbourhood is on screen, clear of the panels.
+    const probe = cam.clone(), pts = [], q = new THREE.Vector3(), m = 24;
+    probe.setViewOffset(W, Hh, -(clear.left - clear.right) / 2, -(clear.top - clear.bottom) / 2, W, Hh); // where the view will settle
+    for (const o of discs) for (let i = 0; i < 16; i++) pts.push(new THREE.Vector3(o.x + Math.cos(i / 8 * Math.PI) * (o.r + 6), 0, o.z + Math.sin(i / 8 * Math.PI) * (o.r + 6)));
+    const fits = (d) => {
+      const cp = Math.cos(p); probe.position.set(d * cp * Math.sin(y), d * Math.sin(p), d * cp * Math.cos(y)); probe.lookAt(0, 0, 0); probe.updateMatrixWorld(); probe.far = d * 4; probe.updateProjectionMatrix();
+      return pts.every((v) => { q.copy(v).project(probe); const sx = (q.x + 1) / 2 * W, sy = (1 - q.y) / 2 * Hh; return q.z < 1 && sx > clear.left + m && sx < W - clear.right - m && sy > clear.top + m && sy < Hh - clear.bottom - m; });
+    };
+    let lo = 40, hi = MAX_D; if (fits(lo)) hi = lo; else for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    const d = hi;
+    flyView(model.centre.clone(), d, p, y); modelFramed = true;
   }
   function flyView(to, d, p, y = yaw) {
     focused = false; camUpdate();

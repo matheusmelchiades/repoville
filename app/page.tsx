@@ -248,7 +248,13 @@ export default function Home() {
   useEffect(() => {
     const tell = () => {
       const box = panel.current?.getBoundingClientRect();
-      if (!box) { city.current?.setClear({ top: 0, right: 0, bottom: 0, left: 0 }); return; }
+      if (!box) {
+        // With nothing selected in the villa, its list covers the left, or the bottom on a phone.
+        const list = view === 'villa' ? document.querySelector('.hud.villa')?.getBoundingClientRect() : null;
+        const below = !!list && list.width > window.innerWidth * 0.6;
+        city.current?.setClear({ top: list ? document.querySelector('.bar')?.getBoundingClientRect().bottom || 0 : 0, right: 0, bottom: list && below ? window.innerHeight - list.top : 0, left: list && !below ? list.right : 0 });
+        return;
+      }
       const across = box.width > window.innerWidth * 0.6; // on a phone it lies across the bottom, elsewhere it stands on the right
       const top = (document.querySelector('.bar')?.getBoundingClientRect().bottom || 0) + 44; // room for the label over the roof
       city.current?.setClear({ top, left: 0, bottom: across ? window.innerHeight - box.top : 16, right: !across && !mini ? window.innerWidth - box.left : 0 });
@@ -256,9 +262,10 @@ export default function Home() {
     tell();
     const ro = new ResizeObserver(tell);
     if (panel.current) ro.observe(panel.current);
+    const list = document.querySelector('.hud.villa'); if (list) ro.observe(list);
     window.addEventListener('resize', tell);
     return () => { ro.disconnect(); window.removeEventListener('resize', tell); };
-  }, [picked, mini]);
+  }, [picked, mini, view]);
   const showList = open && q.trim().length > 0;
   const cta = busy ? 'Building…' : options[active]?.type === 'build' || (parsed && !options.length) ? 'Build' : 'Go';
 
