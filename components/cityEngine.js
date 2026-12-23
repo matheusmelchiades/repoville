@@ -485,8 +485,8 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     const cp = Math.cos(pitch); cam.position.set(target.x + dist * cp * Math.sin(yaw), target.y + dist * Math.sin(pitch), target.z + dist * cp * Math.cos(yaw)); cam.lookAt(target); };
   const pan = (a, b) => { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), rg = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); target.addScaledVector(rg, a).addScaledVector(f, -b); target.x = Math.max(-bounds.x, Math.min(bounds.x, target.x)); target.z = Math.max(-bounds.y, Math.min(bounds.y, target.z)); };
   const zoomTo = (d) => Math.min(MAX_D, Math.max(MIN_D, d));
-  let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false; const shift = { x: 0, y: 0 };
-  const land = () => { focused = false; if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
+  let clear = { top: 0, right: 0, bottom: 0, left: 0 }, focused = false, modelFramed = false; const shift = { x: 0, y: 0 };
+  const land = () => { focused = modelFramed = false; if (fly) { distGoal = dist; fly = null; } }; // whoever takes the camera stops its flight where it is
   let drag = null, pointer = null; // pointer: where the mouse went since the last look under it
   // One finger turns, like the mouse. Two fingers hold the ground: spreading them zooms on what is
   // between them, moving them together moves the city. A label under a finger doesn't get in the way.
@@ -587,7 +587,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   // the selected building is framed again unless someone has moved the camera since.
   function setClear(c) {
     if (['top', 'right', 'bottom', 'left'].every((k) => c[k] === clear[k])) return;
-    clear = c; if (sel && focused) flyTo(sel);
+    clear = c; if (sel && focused) flyTo(sel); else if (model.on && !sel && modelFramed) flyModel();
   }
   function lens() { cam.setViewOffset(W, Hh, -shift.x, -shift.y, W, Hh); }
   let sel = null, hover = null;
@@ -615,7 +615,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   // ---------- villa ----------
   // Your villa: the buildings of the owners you are (you and your orgs). In the world they stay on
   // their lots, wherever they landed, each marked in orange. The villa view is a scale model of
-  // them side by side, built apart from the city; no lot changes.
+  // them round a square per owner, built apart from the city; no lot changes.
   const inVilla = (l) => !!villa && villa.has(ownerOf(l.name));
   const PAD = new THREE.PlaneGeometry(LOT + 3, LOT + 3).rotateX(-Math.PI / 2);
   const padMat = new THREE.MeshBasicMaterial({ color: '#e2531f', transparent: true, opacity: 0.45, depthWrite: false });
@@ -640,26 +640,49 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     if (model.on && !model.lots.size) setModel(false);
   }
 
-  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0 };
+  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0, discs: [] };
   model.g.visible = false; sc.add(model.g);
   const active = () => (model.on ? model.lots : lots);
   function buildModel() {
     model.g.children.forEach((o) => { o.geometry?.dispose(); }); model.g.clear(); model.lots.clear();
     const mine = [...lots.values()].filter(inVilla).map((l) => l.data); if (!mine.length) return;
-    const { spots, blocks } = modelPlan(mine);
+    const { spots, hoods, avenues, R } = modelPlan(mine);
     for (const b of mine) {
       const place = spots.get(b.name), ml = { ...b, place, p: new THREE.Vector3(place.x, 0, place.z), scale: 1, parts: null, box: null, top: 4, placed: true };
       model.lots.set(b.name, raise(ml));
     }
     assemble([...model.lots.values()], model.g);
-    // The ground: a pad for each owner's block, on a street that goes around them all.
-    let R = 0;
-    for (const k of blocks) {
-      const pad = new THREE.Mesh(new THREE.PlaneGeometry(k.w + 4, k.d + 4).rotateX(-Math.PI / 2), ground.pad.m); pad.position.set(k.x, 0.02, k.z); pad.receiveShadow = true; model.g.add(pad);
-      R = Math.max(R, Math.abs(k.x) + k.w / 2, k.d / 2);
+    // The ground, with the World's own layers: each neighbourhood is a disc of pavement on a ring
+    // of road, cut by ring roads and spokes, round a green square on a roundabout.
+    const tris = new Map(), put = (layer, ...pts) => { if (!tris.has(layer)) tris.set(layer, []); for (const q of pts) tris.get(layer).push(q.x, 0.02, q.z); };
+    const SEG = 72, at = (o, r, t) => ({ x: o.x + Math.cos(t) * r, z: o.z + Math.sin(t) * r });
+    const ring = (layer, o, r0, r1) => { for (let i = 0; i < SEG; i++) { const t0 = i / SEG * 2 * Math.PI, t1 = (i + 1) / SEG * 2 * Math.PI, a = at(o, r0, t0), b = at(o, r1, t0), c = at(o, r1, t1), d = at(o, r0, t1); put(layer, a, c, b, a, d, c); } };
+    const strip = (layer, pts, w) => { for (let i = 0; i + 1 < pts.length; i++) {
+      const p = pts[i], q = pts[i + 1], len = Math.hypot(q.x - p.x, q.z - p.z) || 1, nx = -(q.z - p.z) / len * w / 2, nz = (q.x - p.x) / len * w / 2;
+      const a = { x: p.x + nx, z: p.z + nz }, b = { x: p.x - nx, z: p.z - nz }, c = { x: q.x - nx, z: q.z - nz }, d = { x: q.x + nx, z: q.z + nz }; put(layer, a, b, c, a, c, d); } };
+    const g = new THREE.Group();
+    for (const a of avenues) {
+      const pts = Array.from({ length: 25 }, (_, i) => { const t = i / 24, u = 1 - t; return { x: u * u * a.from.x + 2 * u * t * a.via.x + t * t * a.to.x, z: u * u * a.from.z + 2 * u * t * a.via.z + t * t * a.to.z }; });
+      strip(ground.road, pts, 14);
+      pts.forEach((p, i) => { if (i % 4 === 2) tree(g, p.x + 11 * Math.sign(Math.sin(i)), p.z + 11 * Math.sign(Math.cos(i)), 0.8); });
     }
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 60, 2 * R + 60).rotateX(-Math.PI / 2), ground.road.m); road.receiveShadow = true; model.g.add(road);
-    model.R = R; model.centre.set(0, 0, 0);
+    for (const h of hoods) {
+      ring(ground.road, h, 0, h.R + h.road);
+      ring(ground.pad, h, 0, h.R);
+      for (const r of h.rings) ring(ground.circle, h, r.inner, r.outer);
+      for (const t of h.spokes) strip(ground.circle, [at(h, h.plaza + h.road / 2, t), at(h, h.R + h.road, t)], h.road);
+      ring(ground.circle, h, 0, h.plaza + h.road);
+      ring(ground.plaza, h, 0, h.plaza);
+      for (let k = 0; k < 6; k++) tree(g, h.x + Math.cos(k + 0.4) * (k % 2 ? 6 : 12), h.z + Math.sin(k + 0.4) * (k % 2 ? 6 : 12), 0.9);
+    }
+    for (const [layer, list] of tris) {
+      const geo = new THREE.BufferGeometry(), up = new Int8Array(list.length); for (let i = 1; i < up.length; i += 3) up[i] = 127;
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(list, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(up, 3, true));
+      const mesh = new THREE.Mesh(geo, layer.m); mesh.receiveShadow = true; model.g.add(mesh);
+    }
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 400, 2 * R + 400).rotateX(-Math.PI / 2), ground.base.m); base.receiveShadow = true; model.g.add(base);
+    assemble([bake(g, new THREE.Vector3())], model.g);
+        model.R = R; model.discs = hoods.map((o) => ({ x: o.x, z: o.z, r: o.R + o.road })); model.centre.set(0, 0, 0);
   }
   // Show the model (true) or the city (false). Returns false when the villa has no buildings.
   function setModel(on) {
@@ -668,8 +691,35 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     select(null, false); point(null);
     model.on = on; model.g.visible = on; world.visible = !on;
     streamDue = true; changed();
-    if (on) flyView(model.centre.clone(), Math.min(WORLD_D - 20, Math.max(60, model.R * 2.4 + 40)), 0.78);
+    if (on) flyModel();
+    else far = false; // back in the city, the zoom level is told again from the next frame
     return true;
+  }
+  // Frame the whole villa, every neighbourhood in the part of the screen the panels leave clear.
+  // Until someone moves the camera, it frames it again when a panel opens or closes.
+  function flyModel() {
+    const p = 0.78, t = Math.tan(cam.fov * Math.PI / 360), discs = model.discs.length ? model.discs : [{ x: 0, z: 0, r: model.R }];
+    const high = t * Math.max(0.3, (Hh - clear.top - clear.bottom) / Hh), wide = t * W / Hh * Math.max(0.3, (W - clear.left - clear.right) / W);
+    // Turn so the villa's long side runs across a wide screen, or away from the camera on a tall one.
+    let y = yaw;
+    if (discs.length > 1) {
+      let xx = 0, zz = 0, xz = 0; for (const o of discs) { xx += o.x * o.x; zz += o.z * o.z; xz += o.x * o.z; }
+      const a = 0.5 * Math.atan2(2 * xz, xx - zz), ux = Math.cos(a), uz = Math.sin(a); // the long axis
+      const wish = high > wide ? Math.atan2(-ux, -uz) : Math.atan2(-uz, ux);
+      y = [wish, wish + Math.PI].reduce((m, c) => (Math.abs(Math.atan2(Math.sin(c - yaw), Math.cos(c - yaw))) < Math.abs(Math.atan2(Math.sin(m - yaw), Math.cos(m - yaw))) ? c : m));
+      y = yaw + Math.atan2(Math.sin(y - yaw), Math.cos(y - yaw));
+    }
+    // The shortest distance from which the edge of every neighbourhood is on screen, clear of the panels.
+    const probe = cam.clone(), pts = [], q = new THREE.Vector3(), m = 24;
+    probe.setViewOffset(W, Hh, -(clear.left - clear.right) / 2, -(clear.top - clear.bottom) / 2, W, Hh); // where the view will settle
+    for (const o of discs) for (let i = 0; i < 16; i++) pts.push(new THREE.Vector3(o.x + Math.cos(i / 8 * Math.PI) * (o.r + 6), 0, o.z + Math.sin(i / 8 * Math.PI) * (o.r + 6)));
+    const fits = (d) => {
+      const cp = Math.cos(p); probe.position.set(d * cp * Math.sin(y), d * Math.sin(p), d * cp * Math.cos(y)); probe.lookAt(0, 0, 0); probe.updateMatrixWorld(); probe.far = d * 4; probe.updateProjectionMatrix();
+      return pts.every((v) => { q.copy(v).project(probe); const sx = (q.x + 1) / 2 * W, sy = (1 - q.y) / 2 * Hh; return q.z < 1 && sx > clear.left + m && sx < W - clear.right - m && sy > clear.top + m && sy < Hh - clear.bottom - m; });
+    };
+    let lo = 40, hi = MAX_D; if (fits(lo)) hi = lo; else for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    const d = hi;
+    flyView(model.centre.clone(), d, p, y); modelFramed = true;
   }
   function flyView(to, d, p, y = yaw) {
     focused = false; camUpdate();

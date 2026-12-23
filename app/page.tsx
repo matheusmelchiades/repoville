@@ -37,7 +37,7 @@ export default function Home() {
   const [guess, setGuess] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   useEffect(() => setGuess(localStorage.getItem('rv-me')), []);
-  // Your villa: your buildings and your orgs'. "villa" shows them as a scale model, side by side;
+  // Your villa: your buildings and your orgs'. "villa" shows them as a scale model, round a square;
   // "world" is the whole city as everyone sees it, with yours marked where they stand. ?as=owner1,owner2 previews a villa without signing in.
   const [me, setMe] = useState<Me | null>(null);
   const [preview, setPreview] = useState<string[] | null>(null);
@@ -248,7 +248,13 @@ export default function Home() {
   useEffect(() => {
     const tell = () => {
       const box = panel.current?.getBoundingClientRect();
-      if (!box) { city.current?.setClear({ top: 0, right: 0, bottom: 0, left: 0 }); return; }
+      if (!box) {
+        // With nothing selected in the villa, its list covers the left, or the bottom on a phone.
+        const list = view === 'villa' ? document.querySelector('.hud.villa')?.getBoundingClientRect() : null;
+        const below = !!list && list.width > window.innerWidth * 0.6;
+        city.current?.setClear({ top: list ? document.querySelector('.bar')?.getBoundingClientRect().bottom || 0 : 0, right: 0, bottom: list && below ? window.innerHeight - list.top : 0, left: list && !below ? list.right : 0 });
+        return;
+      }
       const across = box.width > window.innerWidth * 0.6; // on a phone it lies across the bottom, elsewhere it stands on the right
       const top = (document.querySelector('.bar')?.getBoundingClientRect().bottom || 0) + 44; // room for the label over the roof
       city.current?.setClear({ top, left: 0, bottom: across ? window.innerHeight - box.top : 16, right: !across && !mini ? window.innerWidth - box.left : 0 });
@@ -256,9 +262,10 @@ export default function Home() {
     tell();
     const ro = new ResizeObserver(tell);
     if (panel.current) ro.observe(panel.current);
+    const list = document.querySelector('.hud.villa'); if (list) ro.observe(list);
     window.addEventListener('resize', tell);
     return () => { ro.disconnect(); window.removeEventListener('resize', tell); };
-  }, [picked, mini]);
+  }, [picked, mini, view]);
   const showList = open && q.trim().length > 0;
   const cta = busy ? 'Building…' : options[active]?.type === 'build' || (parsed && !options.length) ? 'Build' : 'Go';
 
@@ -305,7 +312,7 @@ export default function Home() {
             <input id="me" name="me" className="mono" autoFocus defaultValue={guess || ''} placeholder="octocat" autoComplete="off" autoCapitalize="none" spellCheck={false} />
             <button className="btn pri">Show</button>
           </div>
-          <p className="small muted">Your public repos, side by side. Saved in this browser only.</p>
+          <p className="small muted">Your public repos, round a square. Saved in this browser only.</p>
         </form>
       )}
 
@@ -386,7 +393,7 @@ export default function Home() {
           {!mine.length && <p className="small muted">{me?.user ? 'Nothing here yet. Pick the repos that become your buildings.' : 'None of these owners has a building yet.'}</p>}
           {me?.user && <button className="btn" onClick={() => setPicking(true)}>Add repos</button>}
           {preview && !me?.user && <p className="small muted">Preview of the villa of {preview.join(', ')}.</p>}
-          <p className="note">A model of your buildings side by side. In the city they stay on their own lots; open one and pick “See on the map”.</p>
+          <p className="note">A model of your buildings: each owner a neighbourhood round its own square. In the city they stay on their own lots; open one and pick “See on the map”.</p>
         </aside>
       )}
       {picking && me?.user && <VillaPicker installUrl={me.installUrl!} inCity={byName} onClose={() => setPicking(false)} onBuilt={built} />}

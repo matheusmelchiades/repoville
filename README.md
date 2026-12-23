@@ -49,7 +49,7 @@ First matching rule wins (`lib/classify.mjs`). Size is never a security score.
 
 A lot, once given, never changes: like a deed, it keeps its repo and its place. So your repos stand wherever they landed, in the order they arrived, and the city has no empty lots kept for anyone.
 
-**My villa** is a view: a scale model of your buildings and your orgs', side by side (one block per owner, the biggest repo in the middle), built apart from the city. Open a building there and *See on the map* flies to its real lot. **World** is the whole city from above, as everyone sees it, with your buildings marked in orange; zooming far out gets there too.
+**My villa** is a view: a scale model of your buildings and your orgs', as small neighbourhoods (one per owner, round a roundabout with a green square, ring roads and a few streets running out like spokes; the biggest repos nearest the square, curved avenues between neighbourhoods), built apart from the city. Open a building there and *See on the map* flies to its real lot. **World** is the whole city from above, as everyone sees it, with your buildings marked in orange; zooming far out gets there too.
 
 Whose villa it is comes from, in order: sign-in, `?as=owner1,owner2` in the URL (a preview, no sign-in), or a GitHub user typed once and kept in the browser.
 
