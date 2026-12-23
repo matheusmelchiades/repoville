@@ -49,8 +49,38 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     lit: M('#ffffff', { ...VC, roughness: 0.3, metalness: 0.2, emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
     beacon: M('#e2531f', { emissive: new THREE.Color('#e2531f'), emissiveIntensity: 0.6 }),
     walk: M('#cfcac1'),
-    stand: M('#ffffff'), // stand-ins take their colour from the instance
+    // Stand-ins take their colour from the instance, and light their floors at night like the lit glass.
+    stand: M('#ffffff', { emissive: new THREE.Color('#e9a54b'), emissiveIntensity: 0 }),
     free: new THREE.MeshBasicMaterial({ color: '#858076', transparent: true, opacity: 0.22 }),
+  };
+  // Which floors of a stand-in are lit: bands of glass, 3 m apart, on or off as in the detailed
+  // buildings. Further away floors get thinner than a pixel, so they light up in groups of 2, 4, 8...
+  // and towers keep their pattern instead of flickering or turning into a plain block of light.
+  shared.stand.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+      varying vec2 vFloor; // height in metres, and side (1) or roof (0)
+      flat varying float vOwn; // a number of the building's own`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vFloor = vec2((position.y + 0.5) * length(instanceMatrix[1].xyz), 1.0 - abs(normal.y));
+        vOwn = floor(fract(dot(instanceMatrix[3].xz, vec2(0.1031, 0.0973))) * 1024.0);
+      #else
+        vFloor = vec2(0.0); vOwn = 0.0;
+      #endif`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec2 vFloor;
+      flat varying float vOwn;
+      float litFloors(float at, float blur, float own) {
+        float y = fract(at), on = step(0.4 + 0.35 * fract(own * 0.37), fract(sin(floor(at) * 12.9898 + own * 0.7233) * 43758.5453));
+        return on * smoothstep(0.2 - blur, 0.2 + blur, y) * (1.0 - smoothstep(0.9 - blur, 0.9 + blur, y));
+      }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        float at = vFloor.x / 3.0, blur = fwidth(at);
+        float level = max(0.0, log2(max(blur, 1e-4) / 0.2)), k = exp2(floor(level));
+        float lit = mix(litFloors(at / k, blur / k, vOwn), litFloors(at / k / 2.0, blur / k / 2.0, vOwn), fract(level));
+        totalEmissiveRadiance *= vFloor.y * lit;
+      }`);
   };
   // Flat ground layers. Each is pushed a little behind the one it lies under, so they never
   // flicker from afar and never cover a building.
@@ -575,7 +605,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   function setNight(night) {
     const bg = night ? '#101214' : '#e7e4de'; sc.background = new THREE.Color(bg); sc.fog = new THREE.Fog(bg, FOG_NEAR * fogFar / FOG_FAR, fogFar);
     hemi.intensity = night ? 0.5 : 1.9; sun.intensity = night ? 0.35 : 2.2; sun.color.set(night ? '#8fa3b5' : '#fff4e6');
-    shared.lit.emissiveIntensity = night ? 1.3 : 0;
+    shared.lit.emissiveIntensity = shared.stand.emissiveIntensity = night ? 1.3 : 0;
     shared.wall.color.setScalar(night ? 0.55 : 1); shared.wall2.color.setScalar(night ? 0.5 : 1); shared.stand.color.setScalar(night ? 0.55 : 1);
     for (const l of Object.values(ground)) l.m.color.set(night ? l.night : l.day); shared.walk.color.set(night ? '#383b3e' : '#cfcac1');
     redraw = true;
