@@ -43,7 +43,7 @@ export default function Home() {
   const [preview, setPreview] = useState<string[] | null>(null);
   const [view, setView] = useState<'villa' | 'world' | null>(null);
   const [picking, setPicking] = useState(false);
-  // The first visit of someone who isn't signed in starts on a welcome card: sign in, or just look around.
+  // The first visit of someone who isn't signed in starts on the welcome: sign in, or just look around.
   const [welcome, setWelcome] = useState(false);
   const [more, setMore] = useState<Set<string>>(new Set()); // villa owners whose whole list is open
   const owners = useMemo(() => preview || me?.owners || (guess ? [guess] : []), [preview, me, guess]);
@@ -119,7 +119,7 @@ export default function Home() {
   }, [say]);
 
   useEffect(() => { document.body.classList.toggle('welcoming', welcome); }, [welcome]);
-  // While the welcome card is up the whole city turns slowly behind it, as a showcase.
+  // While the welcome is up the camera cruises over the streets behind it, as a showcase.
   useEffect(() => {
     if (!loaded) return;
     city.current?.setSpin(welcome);
@@ -270,7 +270,7 @@ export default function Home() {
       <header className="bar">
         <div className="hud brand">
           <b>
-            <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="11" width="22" height="14" fill="currentColor" /><rect x="1" y="8" width="26" height="3" fill="currentColor" /><rect x="6" y="14" width="7" height="5" fill="#e2531f" /></svg>
+            <Mark size={24} />
             <span className="name">RepoVille</span>
           </b>
           {loaded && me && !welcome && (
@@ -310,13 +310,18 @@ export default function Home() {
       )}
 
       {welcome && (
-        <section className="hud welcome" aria-labelledby="welcome-title">
-          <p className="ov">A city of public repos</p>
-          <h2 id="welcome-title">Your repos, as a city.</h2>
-          <p className="muted">Anyone can walk the world. Sign in to build your villa from your repos and your orgs, and to see what only the owner sees.</p>
-          <a className="btn pri" href="/api/auth/login" onClick={() => localStorage.setItem('rv-welcome', 'seen')}>Continue with GitHub</a>
-          <button className="btn" onClick={lookAround}>Just look around</button>
-          <p className="small muted fine">Read-only. RepoVille never writes to your code, and never shows a flaw to anyone but you.</p>
+        <section className="welcome" aria-labelledby="welcome-title">
+          <Mark size={96} />
+          <h1 id="welcome-title">RepoVille</h1>
+          <p className="lead">Your repos, as a city. Anyone can walk it. Sign in to build your villa.</p>
+          <div className="go">
+            <a className="btn pri" href="/api/auth/login" onClick={() => localStorage.setItem('rv-welcome', 'seen')}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.3 4.7-4.6 5 .4.3.7 1 .7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z" /></svg>
+              Continue with GitHub
+            </a>
+            <button className="btn light" onClick={lookAround}>Just look around</button>
+          </div>
+          <p className="fine mono">Read-only · flaws only for the owner</p>
         </section>
       )}
 
@@ -432,5 +437,20 @@ export default function Home() {
       <div className="hud keys touch">drag to turn · two fingers to zoom and move</div>
       </>}
     </>
+  );
+}
+
+// The mark: one concrete volume drawn like the city's buildings, with one window lit in orange.
+function Mark({ size }: { size: number }) {
+  return (
+    <svg width={size * 84 / 96} height={size} viewBox="0 0 84 96" aria-hidden="true">
+      <path d="M42 0 84 24 42 48 0 24Z" fill="#cfcac1" />
+      <path d="M0 24 42 48V96L0 72Z" fill="#aca69c" />
+      <path d="M84 24 42 48V96L84 72Z" fill="#7d776d" />
+      <path d="M10 40l12 7v10l-12-7Z" fill="#e2531f" />
+      <path d="M10 58l12 7v10l-12-7Z" fill="#3a3d40" />
+      <path d="M58 52l14-8v10l-14 8Z" fill="#3a3d40" />
+      <path d="M58 70l14-8v10l-14 8Z" fill="#3a3d40" />
+    </svg>
   );
 }
