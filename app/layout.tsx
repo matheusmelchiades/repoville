@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
-import { Schibsted_Grotesk, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
-const display = Schibsted_Grotesk({ subsets: ['latin'], weight: ['400', '500', '700'], variable: '--font-display' });
-const mono = JetBrains_Mono({ subsets: ['latin'], weight: ['400', '600', '700'], variable: '--font-mono' });
+// Served from the repo: next/font/google downloads at build time, and an odd answer from Google broke deploys.
+const display = localFont({ src: './fonts/schibsted-grotesk.woff2', weight: '400 900', variable: '--font-display' });
+const mono = localFont({ src: './fonts/jetbrains-mono.woff2', weight: '100 800', variable: '--font-mono' });
 
 export const metadata: Metadata = {
   title: 'RepoVille',
