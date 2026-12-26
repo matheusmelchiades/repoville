@@ -19,9 +19,10 @@ const CONNECT_GRACE_MS = 8000;
 
 type Ping = { version: number; last?: Building };
 
-export function watchRepos(onChange: (repos: Building[], version: number) => void, onError?: (e: unknown) => void): () => void {
+export function watchRepos(onChange: (repos: Building[], version: number) => void, onError?: (e: unknown) => void): { stop: () => void; retry: () => Promise<void> } {
   let repos: Building[] = [];
   let version = 0;
+  let seen = false; // the city has arrived at least once
   let alive = true;
   let pushLive = false;
   let pollTimer = 0;
@@ -32,7 +33,8 @@ export function watchRepos(onChange: (repos: Building[], version: number) => voi
 
   const publish = (next: Building[], v: number) => {
     version = v;
-    const changed = next.length !== repos.length || next.some((r, i) => r.name !== repos[i]?.name);
+    const changed = !seen || next.length !== repos.length || next.some((r, i) => r.name !== repos[i]?.name);
+    seen = true;
     repos = next;
     if (changed) onChange(repos, version);
   };
@@ -56,9 +58,12 @@ export function watchRepos(onChange: (repos: Building[], version: number) => voi
     if (!alive || pushLive || document.hidden || polling) return;
     polling = true;
     try {
-      const res = await fetch('/api/repos/version');
-      const v = res.ok ? ((await res.json()) as { version: number }).version : 0;
-      if (alive && v > version) await load(v);
+      if (!seen) await load();
+      else {
+        const res = await fetch('/api/repos/version');
+        const v = res.ok ? ((await res.json()) as { version: number }).version : 0;
+        if (alive && v > version) await load(v);
+      }
     } catch { /* offline for a moment */ }
     polling = false;
     schedule(POLL_MS);
@@ -68,15 +73,17 @@ export function watchRepos(onChange: (repos: Building[], version: number) => voi
     if (!p || !p.version || p.version <= version) return;
     const last = p.last;
     const maxLot = repos.length ? repos[repos.length - 1].lot : -1;
-    if (last && last.lot === maxLot + 1 && !repos.some((r) => r.name === last.name)) {
+    if (seen && last && last.lot === maxLot + 1 && !repos.some((r) => r.name === last.name)) {
       publish([...repos, last], p.version); // the common case: exactly one new building
     } else {
       load(p.version).catch(() => window.setTimeout(() => load().catch(() => {}), 5000));
     }
   };
 
+  const retry = () => load().catch((e) => { if (alive && !seen) onError?.(e); });
+
   // First paint from the CDN, then decide between push and poll.
-  load().catch((e) => onError?.(e)).finally(() => {
+  retry().finally(() => {
     if (!alive) return;
     const cfg = parseConfig();
     if (!cfg?.databaseURL) return schedule(POLL_MS);
@@ -112,11 +119,14 @@ export function watchRepos(onChange: (repos: Building[], version: number) => voi
   };
   document.addEventListener('visibilitychange', onVisibility);
 
-  return () => {
-    alive = false;
-    window.clearTimeout(pollTimer);
-    document.removeEventListener('visibilitychange', onVisibility);
-    cleanupPush();
+  return {
+    retry,
+    stop() {
+      alive = false;
+      window.clearTimeout(pollTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      cleanupPush();
+    },
   };
 }
 
