@@ -640,11 +640,15 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     if (model.on && !model.lots.size) setModel(false);
   }
 
-  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0, discs: [] };
+  const model = { on: false, g: new THREE.Group(), lots: new Map(), centre: new THREE.Vector3(), R: 0, discs: [], signs: [] };
   model.g.visible = false; sc.add(model.g);
   const active = () => (model.on ? model.lots : lots);
-  function buildModel() {
+  function clearModel() {
     model.g.children.forEach((o) => { o.geometry?.dispose(); }); model.g.clear(); model.lots.clear();
+    for (const o of model.signs) o.el.remove(); model.signs = [];
+  }
+  function buildModel() {
+    clearModel();
     const mine = [...lots.values()].filter(inVilla).map((l) => l.data); if (!mine.length) return;
     const { spots, hoods, avenues, R } = modelPlan(mine);
     for (const b of mine) {
@@ -657,14 +661,19 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     const tris = new Map(), put = (layer, ...pts) => { if (!tris.has(layer)) tris.set(layer, []); for (const q of pts) tris.get(layer).push(q.x, 0.02, q.z); };
     const SEG = 72, at = (o, r, t) => ({ x: o.x + Math.cos(t) * r, z: o.z + Math.sin(t) * r });
     const ring = (layer, o, r0, r1) => { for (let i = 0; i < SEG; i++) { const t0 = i / SEG * 2 * Math.PI, t1 = (i + 1) / SEG * 2 * Math.PI, a = at(o, r0, t0), b = at(o, r1, t0), c = at(o, r1, t1), d = at(o, r0, t1); put(layer, a, c, b, a, d, c); } };
-    const strip = (layer, pts, w) => { for (let i = 0; i + 1 < pts.length; i++) {
-      const p = pts[i], q = pts[i + 1], len = Math.hypot(q.x - p.x, q.z - p.z) || 1, nx = -(q.z - p.z) / len * w / 2, nz = (q.x - p.x) / len * w / 2;
-      const a = { x: p.x + nx, z: p.z + nz }, b = { x: p.x - nx, z: p.z - nz }, c = { x: q.x - nx, z: q.z - nz }, d = { x: q.x + nx, z: q.z + nz }; put(layer, a, b, c, a, c, d); } };
+    // The unit vector across a line of points at one of them, and a road along the line. Both
+    // sides of the road share their points from one piece to the next, so curves have no gaps.
+    const across = (pts, i) => { const p = pts[Math.max(0, i - 1)], q = pts[Math.min(pts.length - 1, i + 1)], len = Math.hypot(q.x - p.x, q.z - p.z) || 1; return { x: -(q.z - p.z) / len, z: (q.x - p.x) / len }; };
+    const strip = (layer, pts, w) => {
+      const sides = pts.map((p, i) => { const n = across(pts, i); return [{ x: p.x + n.x * w / 2, z: p.z + n.z * w / 2 }, { x: p.x - n.x * w / 2, z: p.z - n.z * w / 2 }]; });
+      // Wound to face up, like the rings: the other way round they are culled and never show.
+      for (let i = 0; i + 1 < sides.length; i++) { const [a, b] = sides[i], [d, c] = sides[i + 1]; put(layer, a, c, b, a, d, c); }
+    };
     const g = new THREE.Group();
     for (const a of avenues) {
       const pts = Array.from({ length: 25 }, (_, i) => { const t = i / 24, u = 1 - t; return { x: u * u * a.from.x + 2 * u * t * a.via.x + t * t * a.to.x, z: u * u * a.from.z + 2 * u * t * a.via.z + t * t * a.to.z }; });
       strip(ground.road, pts, 14);
-      pts.forEach((p, i) => { if (i % 4 === 2) tree(g, p.x + 11 * Math.sign(Math.sin(i)), p.z + 11 * Math.sign(Math.cos(i)), 0.8); });
+      pts.forEach((p, i) => { if (i % 4 === 2) { const n = across(pts, i), side = i % 8 === 2 ? 11 : -11; tree(g, p.x + n.x * side, p.z + n.z * side, 0.8); } });
     }
     for (const h of hoods) {
       ring(ground.road, h, 0, h.R + h.road);
@@ -682,12 +691,17 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     }
     const base = new THREE.Mesh(new THREE.PlaneGeometry(2 * R + 400, 2 * R + 400).rotateX(-Math.PI / 2), ground.base.m); base.receiveShadow = true; model.g.add(base);
     assemble([bake(g, new THREE.Vector3())], model.g);
-        model.R = R; model.discs = hoods.map((o) => ({ x: o.x, z: o.z, r: o.R + o.road })); model.centre.set(0, 0, 0);
+    for (const h of hoods) {
+      const own = mine.filter((b) => ownerOf(b.name) === h.owner), el = document.createElement('div');
+      el.className = 'sign'; el.textContent = `${(own[0].displayName || own[0].name).split('/')[0]} · ${own.length}`; labelsEl.appendChild(el);
+      model.signs.push({ el, x: h.x, z: h.z, r: h.R + h.road, w: el.offsetWidth, h: el.offsetHeight });
+    }
+    model.R = R; model.discs = hoods.map((o) => ({ x: o.x, z: o.z, r: o.R + o.road })); model.centre.set(0, 0, 0);
   }
   // Show the model (true) or the city (false). Returns false when the villa has no buildings.
   function setModel(on) {
     if (on) { buildModel(); if (!model.lots.size) return false; }
-    else { model.g.children.forEach((o) => { o.geometry?.dispose(); }); model.g.clear(); model.lots.clear(); }
+    else clearModel();
     select(null, false); point(null);
     model.on = on; model.g.visible = on; world.visible = !on;
     streamDue = true; changed();
@@ -742,6 +756,25 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     const at = toScreen(l, l.pinY * (l.scale ?? 1)); lab.style.display = at ? '' : 'none';
     if (at) lab.style.transform = `translate(${at.x}px,${at.y - PIN}px) translate(-50%,-100%)`;
   };
+  // Each neighbourhood's sign, with its owner and how many buildings: on its outer road, on the side
+  // nearest the camera, where it covers no building of its own, or on the far side when a box on top
+  // of the city, another sign or the edge of the screen is in the way. With no room, it hides.
+  let covers = []; // the boxes on top of the city, read again whenever labels are chosen
+  function placeSigns() {
+    const boxes = [];
+    for (const o of model.signs) {
+      let at = null;
+      for (const side of [1, -1]) {
+        v.set(o.x + side * Math.sin(yaw) * o.r, 0, o.z + side * Math.cos(yaw) * o.r).project(cam);
+        const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * Hh, box = [x - o.w / 2, y - o.h / 2, x + o.w / 2, y + o.h / 2];
+        if (v.z >= 1 || box[0] < 0 || box[1] < 0 || box[2] > W || box[3] > Hh || [...covers, ...boxes].some((q) => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1])) continue;
+        at = { x, y }; boxes.push(box); break;
+      }
+      o.el.style.visibility = at ? '' : 'hidden';
+      if (at) o.el.style.transform = `translate(${at.x}px,${at.y}px) translate(-50%,-50%)`;
+    }
+    return boxes;
+  }
   // Does any of these buildings stand between the camera and a point?
   function hidden(x, y, z, self, solids) {
     const o = cam.position, dx = x - o.x, dy = y - o.y, dz = z - o.z, flat = dx * dx + dz * dz || 1;
@@ -765,7 +798,8 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
   // A building keeps its button while it is labelled; the buttons of those that leave are reused.
   const labels = new Map(), spare = [], HEIGHTS = [1, 0.85, 0.7, 0.55, 0.4, 0.25];
   function chooseLabels() {
-    const near = [], solids = [], taken = avoid().map((q) => [q.left, q.top, q.right, q.bottom, 6, 4]), keep = new Set();
+    covers = avoid().map((q) => [q.left, q.top, q.right, q.bottom]);
+    const near = [], solids = [], taken = [...covers, ...placeSigns()].map((q) => [...q, 6, 4]), keep = new Set();
     for (const l of active().values()) {
       const d = cam.position.distanceTo(l.p); if (l !== hover && l !== sel && (d > LABEL_DIST + l.top || (!l.box && !growing.has(l)))) continue;
       volume(l); solids.push(l);
@@ -861,7 +895,7 @@ export function createCity(container, labelsEl, { onSelect, avoid = () => [], on
     // While the camera moves, choose labels a few times a second and once more when it stops.
     const choose = labelsDue && (!redraw || now - labelsAt > 150);
     if (choose) { chooseLabels(); labelsAt = now; labelsDue = false; }
-    if (choose || redraw) { labels.forEach((lab, l) => place(lab, l)); freeLots.forEach((f) => { if (f.shown) place(f.lab, f); }); }
+    if (choose || redraw) { placeSigns(); labels.forEach((lab, l) => place(lab, l)); freeLots.forEach((f) => { if (f.shown) place(f.lab, f); }); }
     if (redraw) { r.render(sc, cam); redraw = false; }
     raf = requestAnimationFrame(loop);
   }

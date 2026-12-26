@@ -14,6 +14,9 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .lb.hover { background:var(--action); color:var(--on-action); border-color:var(--action); z-index:2 }
 .lb.sel span, .lb.hover span { display:inline; color:inherit }
 .lb.free { background:transparent; border:1px dashed var(--line-strong); color:var(--muted) }
+/* The villa's street signs, one per neighbourhood: its owner and how many buildings. */
+.sign { position:absolute; left:0; top:0; white-space:nowrap; padding:5px 12px; background:#151719; color:#ecebe6; border-bottom:3px solid var(--action); font:600 13px/1.4 var(--font-mono), monospace }
+.noite .sign { box-shadow:0 0 0 1px var(--line-strong) }
 .hud { position:fixed; background:var(--raised); border:1px solid var(--line); border-radius:4px; z-index:5; touch-action:pan-x pan-y }
 .ov { margin:0; font:600 12px/1.4 var(--font-mono), monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--muted) }
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:0 16px; border-radius:2px; font:500 15px var(--font-display), sans-serif; text-decoration:none; cursor:pointer; border:1px solid var(--line-strong); background:transparent; color:var(--ink) }
