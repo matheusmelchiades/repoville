@@ -13,10 +13,11 @@ const MAX = 30; // per request, to stay inside a serverless function's time
 export async function POST(req: Request) {
   const s = await currentUser();
   if (!s) return NextResponse.json({ error: 'Sign in first.', code: 'signed_out' }, { status: 401 });
-  let names: string[];
+  let names: string[], over: string[];
   try {
     const body = await req.json();
-    names = (Array.isArray(body.names) ? body.names : []).map((n: unknown) => String(n).toLowerCase()).slice(0, MAX);
+    const all: string[] = (Array.isArray(body.names) ? body.names : []).map((n: unknown) => String(n).toLowerCase());
+    names = all.slice(0, MAX); over = all.slice(MAX);
   } catch {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
   } catch (e) {
     return signedOutOr(e);
   }
-  const store = getStore(), added: Building[] = [], skipped: { name: string; why: string }[] = [];
+  const store = getStore(), added: Building[] = [], skipped: { name: string; why: string }[] = over.map((name) => ({ name, why: `more than ${MAX} at once` }));
   for (const name of names) {
     const r = shared.get(name);
     if (!r) { skipped.push({ name, why: 'not shared with RepoVille' }); continue; }

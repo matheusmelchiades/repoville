@@ -51,7 +51,7 @@ A lot, once given, never changes: like a deed, it keeps its repo and its place. 
 
 **My villa** is a view: a scale model of your buildings and your orgs', as small neighbourhoods (one per owner, named by a street sign, round a roundabout with a green square, ring roads and a few streets running out like spokes; the biggest repos nearest the square, curved avenues between neighbourhoods), built apart from the city. Open a building there and *See on the map* flies to its real lot. **World** is the whole city from above, as everyone sees it, with your buildings marked in orange; zooming far out gets there too.
 
-Whose villa it is comes from, in order: sign-in, `?as=owner1,owner2` in the URL (a preview, no sign-in), or a GitHub user typed once and kept in the browser.
+Yours comes from sign-in, or from a GitHub user typed once and kept in the browser. `?as=owner1,owner2` in the URL, or an owner picked in the search, is a visit: it shows that villa without replacing yours, and *My villa* ends it.
 
 **Sign in with GitHub** uses a GitHub App with read-only access. Installing it is where you pick the account or org and which repos to share; GitHub decides who may (org owners install, members can only ask). Then *Add repos* lists what you shared and builds the public ones you pick. Private repos stay out of the city.
 
@@ -60,7 +60,7 @@ The screens follow the design "Login e visões":
 1. **Welcome.** The first visit of someone signed out opens on the mark and the name at the centre, with *Continue with GitHub* or *Just look around* below. There is no card.
 2. **Where from (step 1 of 2).** Your account and your orgs. One that shares repos with RepoVille opens its list; for the others, an admin gets *Add*, a member gets *Ask an admin*, and both go to GitHub. The org list comes from `/user/memberships/orgs`; if GitHub won't give it to the app's token, only your own account shows.
 3. **Pick the buildings (step 2 of 2).** Each repo shows its language and the building it becomes (`/api/me/preview` reads it without building it).
-4. **World.** The city's numbers and the search: an owner opens their villa, `owner/repo` flies to the building, and a repo URL not in the city builds it. Plus *Back to my villa*.
+4. **World.** The city's numbers and the search: an owner opens their villa, `owner/repo` flies to the building, and a repo URL not in the city builds it. Plus *Back to my villa*, or to the one you are visiting. If the city can't be read, it says so and offers to try again.
 
 While the welcome is up there is nothing else on screen but day/night. The centre of the city darkens behind the words and the edges stay clear, while the camera cruises low over the streets, rising over any tower in its way.
 

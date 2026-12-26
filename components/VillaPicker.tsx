@@ -1,11 +1,12 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Building } from '@/lib/store';
 import { TYPES } from '@/lib/classify.mjs';
 
 type Repo = { name: string; displayName: string; private: boolean; language: string | null };
 type Account = { owner: string; type: 'User' | 'Organization'; role?: 'admin' | 'member'; all: boolean; repos: Repo[] };
 type Other = { owner: string; type: 'User' | 'Organization'; role?: 'admin' | 'member'; url: string };
+const BATCH = 30; // the most /api/villa builds in one request
 
 // Two steps. 1: where the villa comes from, your account and your orgs. An account that shared
 // repos with RepoVille opens its list; the others go to GitHub, where an admin adds the org and a
@@ -19,6 +20,10 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
   const [kinds, setKinds] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState('');
+  const [done, setDone] = useState<{ added: Building[]; left: { name: string; why: string }[] } | null>(null); // built, but not everything
+  const box = useRef<HTMLDialogElement>(null);
+  const close = () => { if (done) onBuilt(done.added); else onClose(); };
   const opened = useRef(new Set<string>());
 
   useEffect(() => {
@@ -29,10 +34,8 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
       setOthers(d.others || []);
     }).catch((e) => setError(e.message));
   }, []);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    addEventListener('keydown', esc); return () => removeEventListener('keydown', esc);
-  }, [onClose]);
+  // A modal dialog keeps the keyboard inside, and gives the focus back when it closes.
+  useLayoutEffect(() => { const d = box.current!; d.showModal(); return () => d.close(); }, []);
 
   const acc = accounts?.[tab];
   // What each repo of the open account will become: known for buildings already in the city, read from GitHub for the rest.
@@ -59,17 +62,27 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
 
   async function build() {
     setBusy(true); setError('');
-    try {
-      const r = await fetch('/api/villa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ names: [...picked] }) });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || "Couldn't build your villa.");
-      if (d.skipped?.length && !d.added?.length) throw new Error(`Nothing was built: ${d.skipped.map((s: { name: string; why: string }) => `${s.name} (${s.why})`).join(', ')}`);
-      onBuilt(d.added);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
+    const names = [...picked], added: Building[] = [], left: { name: string; why: string }[] = [];
+    let failed = '';
+    for (let i = 0; i < names.length; i += BATCH) {
+      const some = names.slice(i, i + BATCH);
+      if (names.length > BATCH) setProgress(`Building ${i + 1}–${i + some.length} of ${names.length}…`);
+      try {
+        const r = await fetch('/api/villa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ names: some }) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || "Couldn't build your villa.");
+        added.push(...d.added); left.push(...(d.skipped || []));
+      } catch (e) {
+        // Stop here: what is already built stays, and the rest is listed as left out.
+        failed = e instanceof TypeError || e instanceof SyntaxError ? "The server didn't answer." : (e as Error).message;
+        left.push(...names.slice(i).map((name) => ({ name, why: 'not built' })));
+        break;
+      }
     }
+    setBusy(false); setProgress('');
+    if (added.length && !left.length) onBuilt(added);
+    else if (added.length) { setError(failed); setDone({ added, left }); }
+    else setError(failed || `Nothing was built: ${left.map((s) => `${s.name} (${s.why})`).join(', ')}`);
   }
 
   const what = (a: { type: string; role?: string }, n?: number) => a.type === 'User'
@@ -78,21 +91,28 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
   const total = picked.size;
 
   return (
-    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="hud picker" role="dialog" aria-modal="true" aria-labelledby="pick-title">
+    <dialog ref={box} className="hud picker" aria-labelledby="pick-title" onCancel={(e) => { e.preventDefault(); if (!busy) close(); }} onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
+      <div className="inside">
         <div className="head">
           <div>
-            <p className="ov">Step {step} of 2</p>
-            <h2 id="pick-title">{step === 1 ? 'Where should your villa come from?' : 'Pick the buildings'}</h2>
+            <p className="ov">{done ? 'Almost everything' : `Step ${step} of 2`}</p>
+            <h2 id="pick-title">{done ? `${done.added.length} built, ${done.left.length} left out` : step === 1 ? 'Where should your villa come from?' : 'Pick the buildings'}</h2>
           </div>
-          <button className="btn icon" aria-label="Close" onClick={onClose}>
+          <button className="btn icon" aria-label="Close" disabled={busy} onClick={close}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
 
         {!accounts && !error && <p className="small muted">Asking GitHub…</p>}
 
-        {step === 1 && accounts && (
+        {done && (
+          <>
+            <ul className="pick left">{done.left.map((r) => <li key={r.name}><b className="mono small">{r.name}</b> <span className="small muted">{r.why}</span></li>)}</ul>
+            <div className="foot"><button className="btn pri" onClick={close}>See my villa</button></div>
+          </>
+        )}
+
+        {!done && step === 1 && accounts && (
           <>
             <ul className="where">
               {accounts.map((a, i) => (
@@ -119,7 +139,7 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
           </>
         )}
 
-        {step === 2 && accounts && (
+        {!done && step === 2 && accounts && (
           <>
             {accounts.length > 1 && (
               <div className="seg" role="tablist" aria-label="Owner">
@@ -146,8 +166,8 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
               {acc && !acc.repos.length && <li className="small muted">No repos shared from {acc.owner}.</li>}
             </ul>
             <div className="foot">
-              <button className="btn link" onClick={() => setStep(1)}>Back</button>
-              <p className="small muted grow">{total} selected. The size of each building comes from its code.</p>
+              <button className="btn link" disabled={busy} onClick={() => setStep(1)}>Back</button>
+              <p className="small muted grow" role="status">{progress || `${total} selected. The size of each building comes from its code.`}</p>
               <button className="btn pri" disabled={!total || busy} onClick={build}>{busy ? 'Building…' : 'Build my villa'}</button>
             </div>
           </>
@@ -155,6 +175,6 @@ export function VillaPicker({ installUrl, inCity, onClose, onBuilt }: { installU
 
         {error && <p className="note err" role="alert">{error}</p>}
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -31,7 +31,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .brand b { display:flex; align-items:center; gap:8px; font:700 17px var(--font-display), sans-serif }
 .search { padding:5px; display:flex; gap:6px }
 .search input { flex:1; text-overflow:ellipsis; min-height:44px; border:1px solid var(--line-strong); border-radius:2px; padding:0 12px; font:400 16px var(--font-mono), monospace; background:var(--raised); color:var(--ink) }
-.right { justify-self:end; min-width:max-content; padding:5px }
+.right { justify-self:end; min-width:max-content; padding:5px; display:flex; align-items:center; gap:4px }
 .icon { width:44px; padding:0; border-color:transparent }
 @media (hover:hover) { .icon:hover { background:var(--sunken) } }
 .panel { right:16px; bottom:16px; width:360px; max-width:calc(100% - 32px); padding:18px; display:flex; flex-direction:column; gap:10px; max-height:calc(100% - 110px); overflow:auto }
@@ -73,7 +73,7 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
   .panel { width:auto; left:12px; right:12px; bottom:12px; max-width:none }
   .toast { top:80px; width:max-content }
   .ask { right:12px; top:80px } }
-.head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px } .head > div { display:flex; flex-direction:column; gap:4px } .head .icon { flex:none; margin:-8px -8px 0 0 }
+.head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px } .head > div { display:flex; flex-direction:column; gap:4px } .head .icon { flex:none; margin:-8px -8px 0 0 } .tools { flex:none; flex-direction:row !important; gap:0 !important } .tools .icon + .icon { margin-left:8px }
 .panel.mini { padding:12px 18px } .mini .head { align-items:center } .mini .icon { margin-top:0 }
 /* Villa: the view switch, your buildings, and picking repos */
 .zoomseg { left:16px; top:84px; display:flex; padding:4px; gap:0 }
@@ -90,8 +90,13 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .villa .group { gap:0 } .villa .owner { margin-top:6px }
 .villa p { margin:0 }
 .who { gap:8px; padding:0 10px; border-color:transparent } .who img { border-radius:50% }
-.scrim { position:fixed; inset:0; z-index:20; background:rgba(21,23,25,.5); display:grid; place-items:center; padding:16px }
-.picker { position:relative; width:min(620px, calc(100vw - 32px)); box-sizing:border-box; max-height:calc(100vh - 32px); padding:20px; display:flex; flex-direction:column; gap:12px }
+.account { inset:84px 16px auto auto; margin:0; padding:14px; color:var(--ink) } .account p { margin:0 0 10px } .account .btn { width:100% }
+.picker { margin:auto; width:min(620px, calc(100vw - 32px)); max-width:none; max-height:calc(100dvh - 32px); padding:0; color:var(--ink); overflow:auto }
+.picker::backdrop { background:rgba(21,23,25,.5) }
+/* The lists scroll, so the title and the buttons stay in sight; on a very short screen the whole dialog does. */
+.picker .inside { max-height:calc(100dvh - 34px); min-height:min(100%, 380px); padding:20px; display:flex; flex-direction:column; gap:12px }
+.picker .inside > * { flex:none } .picker .inside > .where, .picker .inside > .pick { flex:0 1 auto; min-height:120px; overflow:auto }
+.picker .seg { max-height:92px; overflow:auto } .pick.left li { padding:8px 2px; overflow-wrap:anywhere }
 .picker h2 { margin:0; font:700 22px var(--font-display), sans-serif }
 .seg { display:flex; flex-wrap:wrap }
 .pick { list-style:none; margin:0; padding:0; overflow:auto; border-top:1px solid var(--line) }
@@ -128,20 +133,22 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 .world .find input { font-size:14px }
 .world .find .btn.idle { display:inline-flex }
 .world .results { top:calc(100% + 6px); width:min(420px, calc(100vw - 32px)); right:auto }
-.back { left:16px; bottom:16px; z-index:6 }
+.back { left:16px; bottom:16px; z-index:6; background:var(--raised) } .back ~ .keys { bottom:76px }
 @media (max-width:720px) {
   .pick label { grid-template-columns:20px minmax(0,1fr); row-gap:2px }
   .pick .lang { display:none } .pick .name { grid-column:2; grid-row:1 } .pick .kind { grid-column:2; grid-row:2 } .pick input { grid-row:1 / 3 }
   .world { left:12px; right:12px; top:auto; bottom:76px; width:auto; padding:12px; gap:8px } .world > p.small, .world .nums { display:none } .world.busy { display:none }
   .world .results { top:auto; bottom:calc(100% + 6px); width:auto; left:-1px; right:-1px }
-  .back { display:none } }
+  .back { display:none }
+  /* The views switch keeps the bottom edge; the panel and the lists stand above it. */
+  .panel { bottom:76px; max-height:55dvh } .villa.busy { display:none }
+  .back.visit { display:block; left:auto; right:12px; bottom:16px; height:50px; max-width:calc(100% - 214px); padding:0 12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } }
 /* The views switch lives in the brand box; on a phone it sits at the bottom instead. */
 .zoomseg { display:none }
 /* While the welcome is up, the centre of the city darkens behind the words; the edges stay clear. */
 .dim { position:fixed; inset:0; z-index:4; pointer-events:none; background:radial-gradient(ellipse 60% 70% at 50% 50%, rgba(21,23,25,.74) 0%, rgba(21,23,25,.5) 45%, rgba(21,23,25,.1) 100%) }
 /* The welcome: no card, the mark and the way in at the centre, the city moving at the edges. */
-.welcome { position:fixed; inset:0; z-index:8; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; padding:24px; text-align:center; color:#fff; pointer-events:none }
-.welcome > * { pointer-events:auto }
+.welcome { position:fixed; inset:0; z-index:8; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; padding:24px; text-align:center; color:#fff }
 .welcome h1 { margin:0; font:700 72px/.95 var(--font-display), sans-serif; letter-spacing:-.045em; text-shadow:0 1px 18px rgba(0,0,0,.35) }
 .welcome .lead { margin:0; max-width:460px; font-size:19px; line-height:1.45; color:#e7e4de; text-shadow:0 1px 12px rgba(0,0,0,.4) }
 .welcome .go { display:flex; flex-direction:column; gap:12px; width:min(360px, 100%); margin-top:8px }
@@ -150,6 +157,6 @@ html, body { margin:0; height:100%; overflow:hidden; background:var(--surface); 
 @media (hover:hover) { .welcome .btn.light:hover { background:rgba(21,23,25,.5) } }
 .welcome .btn.light:focus-visible, .welcome .btn.pri:focus-visible { outline-color:#fff }
 .welcome .fine { margin:4px 0 0; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:#cfcbc3 }
-.welcoming .bar .brand { display:none } .welcoming .bar { left:auto; grid-template-columns:auto }
+.welcoming .bar .brand { display:none } .welcoming .bar { left:auto; grid-template-columns:auto; z-index:9 } /* over the welcome, which takes every other click */
 .labels.off { display:none }
 @media (max-width:720px) { .brand .inbar { display:none } .zoomseg { display:flex } .welcome h1 { font-size:52px } .welcome .lead { font-size:17px } }
